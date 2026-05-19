@@ -609,92 +609,6 @@ async def plan_trip(
                     dep_time = origin_data.get("departureTimeEstimated") or origin_data.get("departureTimePlanned", "")
                     arr_time = dest_data.get("arrivalTimeEstimated") or dest_data.get("arrivalTimePlanned", "")
 
-                    # Format times to HH:MM
-                    dep_display = format_time(dep_time)
-                    arr_display = format_time(arr_time)
-
-                    # Calculate duration
-                    duration = leg.get("duration", 0)
-                    duration_min = duration // 60 if duration else 0
-
-                    # Transport mode
-                    product_name = product.get("name", "")
-                    line_name = transport.get("disassembledName") or transport.get("number", "")
-
-                    # Map SL product names to transport modes
-                    if "tunnelbana" in product_name.lower():
-                        mode = "METRO"
-                    elif "buss" in product_name.lower() or "bus" in product_name.lower():
-                        mode = "BUS"
-                    elif "pendeltåg" in product_name.lower() or "tåg" in product_name.lower():
-                        mode = "TRAIN"
-                    elif "spårvagn" in product_name.lower() or "tram" in product_name.lower():
-                        mode = "TRAM"
-                    elif "båt" in product_name.lower() or "färja" in product_name.lower():
-                        mode = "SHIP"
-                    else:
-                        mode = "OTHER"
-
-                    legs.append(
-                        Leg(
-                            origin=origin_name,
-                            destination=dest_name,
-                            departure_time=dep_display,
-                            arrival_time=arr_display,
-                            duration_min=duration_min,
-                            transport_mode=mode,
-                            line=line_name,
-                            origin_lat=origin_data.get("lat"),
-                            origin_lon=origin_data.get("lon"),
-                            dest_lat=dest_data.get("lat"),
-                            dest_lon=dest_data.get("lon"),
-                        )
-                    )
-
-                if legs:
-                    total_duration = journey.get("tripRtDuration") or journey.get("tripDuration", 0)
-                    trips.append(
-                        Trip(
-                            legs=legs,
-                            total_duration=total_duration // 60,
-                            departure_time=legs[0].departure_time,
-                        )
-                    )
-
-            return TripPlanResponse(trips=trips)
-
-            logger.info(f"SL API response status: {response.status_code}")
-            logger.info(f"SL API params: {params}")
-
-            if response.status_code != 200:
-                logger.error(f"Journey planner error: {response.status_code}")
-                logger.error(f"Response: {response.text}")
-                return TripPlanResponse(trips=[])
-
-            data = response.json()
-            journeys = data.get("journeys", [])
-            logger.info(f"SL API journeys count: {len(journeys)}")
-            
-            trips = []
-
-            for journey in journeys:
-                legs = []
-                for leg in journey.get("legs", []):
-                    origin_data = leg.get("origin", {})
-                    dest_data = leg.get("destination", {})
-                    transport = leg.get("transportation", {})
-                    product = transport.get("product", {})
-
-                    # Get stop names (parent has the nice name)
-                    origin_parent = origin_data.get("parent", {})
-                    dest_parent = dest_data.get("parent", {})
-                    origin_name = origin_parent.get("disassembledName") or origin_parent.get("name", origin_data.get("name", "?"))
-                    dest_name = dest_parent.get("disassembledName") or dest_parent.get("name", dest_data.get("name", "?"))
-
-                    # Get times
-                    dep_time = origin_data.get("departureTimeEstimated") or origin_data.get("departureTimePlanned", "")
-                    arr_time = dest_data.get("arrivalTimeEstimated") or dest_data.get("arrivalTimePlanned", "")
-
                     # Calculate display time using same logic as departure board
                     dep_display = calculate_display_time(dep_time)
                     
@@ -717,12 +631,12 @@ async def plan_trip(
                         mode = "OTHER"
 
                     legs.append(
-                        Leg(
+                        TripLeg(
                             origin=origin_name,
                             destination=dest_name,
                             departure_time=dep_display,
                             arrival_time=calculate_display_time(arr_time),
-                            duration_min=0, # Simplified - not showing complex duration
+                            duration_minutes=leg.get("duration", 0) // 60,
                             transport_mode=mode,
                             line=line_name,
                             origin_lat=origin_data.get("lat"),
