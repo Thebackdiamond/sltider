@@ -1032,8 +1032,11 @@ const Home = () => {
                 <div className="space-y-2">
                   <label className="small-label">Tid (valfritt)</label>
                   <Input
-                    type="time"
+                    type={tripTime ? "time" : "text"}
+                    placeholder="HH:MM"
                     value={tripTime}
+                    onFocus={(e) => { e.target.type = "time"; }}
+                    onBlur={(e) => { if (!tripTime) e.target.type = "text"; }}
                     onChange={(e) => setTripTime(e.target.value)}
                     className="bg-[#1A1A1A] border-[#262626] text-white h-12"
                   />
