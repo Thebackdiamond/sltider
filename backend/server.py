@@ -609,8 +609,8 @@ async def plan_trip(
                     dep_time = origin_data.get("departureTimeEstimated") or origin_data.get("departureTimePlanned", "")
                     arr_time = dest_data.get("arrivalTimeEstimated") or dest_data.get("arrivalTimePlanned", "")
 
-                    # Calculate display time using same logic as departure board
-                    dep_display = calculate_display_time(dep_time)
+                    # Format times as HH:MM for trip planning
+                    dep_display = format_time(dep_time)
                     
                     # Transport mode
                     product_name = product.get("name", "")
@@ -635,7 +635,7 @@ async def plan_trip(
                             origin=origin_name,
                             destination=dest_name,
                             departure_time=dep_display,
-                            arrival_time=calculate_display_time(arr_time),
+                            arrival_time=format_time(arr_time),
                             duration_minutes=leg.get("duration", 0) // 60,
                             transport_mode=mode,
                             line=line_name,
