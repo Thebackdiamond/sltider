@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-"SL Sök": a search, departures, trip planner and nearby-stops app for Stockholm public transit (SL). A React frontend talks to a FastAPI backend that proxies the keyless Trafiklab APIs (SL Transport v1 and SL Journey Planner v2). UI text is in Swedish. There is no database; user state lives in `localStorage` (`sl-*` keys). `memory/PRD.md` holds the product requirements and backlog, but check it against the code (it mentions MongoDB, which is not used, and an outdated refresh interval).
+"SL Sök": a search, departures, trip planner and nearby-stops app for Stockholm public transit (SL). A React frontend talks to a FastAPI backend that proxies the keyless Trafiklab APIs (SL Transport v1 and SL Journey Planner v2). UI text is in Swedish. There is no database; user state lives in `localStorage` (`sl-*` keys). `memory/PRD.md` holds the product requirements and backlog, but check it against the code.
 
 ## Commands
 
@@ -15,7 +15,7 @@ pip install -r requirements.txt
 uvicorn server:app --reload --port 8000
 ```
 
-Frontend (from `frontend/`, Yarn 1 per `packageManager`; a `package-lock.json` is also committed):
+Frontend (from `frontend/`, Yarn 1 per `packageManager`):
 
 ```bash
 yarn install
@@ -25,7 +25,7 @@ yarn test --watchAll=false                  # Jest via craco
 yarn test --watchAll=false path/to/x.test.js   # single file
 ```
 
-The only tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has none. There is no lint script, and ESLint is disabled in `craco.config.js`.
+Frontend tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has `backend/test_server.py` (pytest, not in requirements.txt). There is no lint script, and ESLint is disabled in `craco.config.js`.
 
 Env vars: `frontend/.env` sets `REACT_APP_BACKEND_URL` (the frontend appends `/api`) and `ENABLE_HEALTH_CHECK` (loads the webpack plugins in `frontend/plugins/health-check/`). `backend/.env` sets `CORS_ORIGINS` (comma-separated).
 
@@ -47,7 +47,7 @@ All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `l
 - Alert rules live in `lib/departures.js`. They compare `display_time` strings (`"Nu"`, `"1 min"` ... `"3 min"`), so changing the backend or SL display format affects alerts. Cancellation is detected from `state` or an "Inställd" deviation.
 - Map tiles are keyless OpenStreetMap tiles, darkened with `.map-tiles` in `App.css`.
 - Use the color tokens, not palette classes or hex: `text-foreground`, `text-muted-foreground`, `bg-primary` / `text-primary-foreground` (the inverted white button), `text-danger`, `text-highlight`, and `text-transit-*` / `*-fill` for transport modes. They are CSS variables in `index.css`, wired in `tailwind.config.js`. Map overlays use classes in `App.css` (`.location-dot`, `.route-leg`) because SVG attributes cannot read CSS variables. Use `.icon-btn` for icon-only buttons.
-- `@/` aliases `src/` (`craco.config.js`, `jsconfig.json`). `components/ui/` holds only the shadcn/ui components in use (button, input, sonner, tabs); add others with the shadcn CLI (`components.json`) when needed, and update both lockfiles. Styling is Tailwind with a dark theme; custom classes such as `line-badge-*` are in `App.css` / `index.css`.
+- `@/` aliases `src/` (`craco.config.js`, `jsconfig.json`). `components/ui/` holds only the shadcn/ui components in use (button, input, sonner, tabs); add others with the shadcn CLI (`components.json`) when needed,. Styling is Tailwind with a dark theme; custom classes such as `line-badge-*` are in `App.css` / `index.css`.
 
 ## Deployment
 
@@ -56,4 +56,4 @@ Vercel, configured in the root `vercel.json` as two services: the frontend at `/
 ## Repository quirks
 
 - Git internals (`HEAD`, `config`, `index`, `hooks/`, `objects/`, `refs/`, `logs/`, `COMMIT_EDITMSG` and related files) are committed at the repo root by mistake. They are not the live repository (that is `.git/`); do not edit or rely on them.
-- The root ignore file is named `gitignore.txt`, so git does not apply it. `.env` files, `memory/test_credentials.md` and `__pycache__` are tracked; check what you stage.
+- The root ignore file is named `gitignore.txt`, so git does not apply it. `.env` files, `__pycache__` are tracked; check what you stage.

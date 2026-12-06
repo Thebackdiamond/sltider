@@ -6,7 +6,7 @@ Build an app that can search buses in Stockholm's länstrafik better than the of
 ## Architecture
 - **Backend**: FastAPI proxy for Trafiklab APIs (SL Transport v1 + SL Journey Planner v2)
 - **Frontend**: React with Shadcn UI, dark terminal theme
-- **Database**: MongoDB (available but not heavily used - local storage for favorites)
+- **Database**: none (favorites and settings live in localStorage)
 - **APIs**: No API keys required
 
 ## Core Requirements
@@ -30,7 +30,7 @@ Build an app that can search buses in Stockholm's länstrafik better than the of
 - **Departure notifications** using Browser Notification API with bell toggle per departure
 - **Map → Departures flow**: clicking any stop (map popup, list, search) navigates to departures
 - Dark terminal-themed UI (Chivo + IBM Plex Sans fonts)
-- Auto-refresh departures every 30 seconds
+- Auto-refresh departures every 15 seconds
 - Pre-warmed sites cache on startup
 - AbortController pattern for race-condition-free search
 

@@ -7,10 +7,10 @@ import logging
 import time
 import unicodedata
 import re
+import asyncio
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
-import uuid
 from datetime import datetime, timezone
 import httpx
 from zoneinfo import ZoneInfo
@@ -24,8 +24,6 @@ api_router = APIRouter(prefix="/api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start background cache warming without blocking startup"""
-    import asyncio
-    
     async def warm_cache_background():
         """Warm cache in background without blocking startup"""
         try:
@@ -38,7 +36,9 @@ async def lifespan(app: FastAPI):
     cache_task = asyncio.create_task(warm_cache_background())
     
     yield
-    
+
+    await _client.aclose()
+
     # Clean up background task on shutdown
     if not cache_task.done():
         cache_task.cancel()
@@ -124,11 +124,16 @@ class TripPlanResponse(BaseModel):
 
 # ── HTTP Client ──────────────────────────────────────────────────
 
+# One shared client: reuses connections to SL instead of a new TLS handshake per request.
+_client = httpx.AsyncClient(
+    timeout=10.0,
+    limits=httpx.Limits(max_keepalive_connections=20, max_connections=100),
+)
+
+
+@asynccontextmanager
 async def get_http_client():
-    return httpx.AsyncClient(
-        timeout=10.0,  # Reduced timeout for faster responses
-        limits=httpx.Limits(max_keepalive_connections=20, max_connections=100)
-    )
+    yield _client
 
 
 # ── Sites Cache for fast local search ────────────────────────────
@@ -137,30 +142,41 @@ _sites_cache = {"data": None, "timestamp": None}
 CACHE_TTL = 600  # 10 minutes
 
 
+_sites_lock = asyncio.Lock()
+
+
+def _sites_fresh():
+    ts = _sites_cache["timestamp"]
+    return _sites_cache["data"] is not None and ts is not None and time.time() - ts < CACHE_TTL
+
+
 async def get_cached_sites():
     """Get full sites list with caching for instant local search"""
-    current_time = time.time()
-
-    if (
-        _sites_cache["data"] is not None
-        and _sites_cache["timestamp"] is not None
-        and current_time - _sites_cache["timestamp"] < CACHE_TTL
-    ):
+    if _sites_fresh():
         return _sites_cache["data"]
 
-    async with await get_http_client() as http:
-        response = await http.get(
-            f"{SL_TRANSPORT_BASE}/sites", params={"expand": "true"}
-        )
-        if response.status_code != 200:
-            if _sites_cache["data"] is not None:
+    async with _sites_lock:  # one refresh at a time; others reuse its result
+        if _sites_fresh():
+            return _sites_cache["data"]
+        try:
+            async with get_http_client() as http:
+                response = await http.get(
+                    f"{SL_TRANSPORT_BASE}/sites", params={"expand": "true"}
+                )
+            if response.status_code != 200:
+                raise HTTPException(status_code=502, detail="Failed to fetch stops")
+            data = response.json()
+        except (httpx.HTTPError, ValueError, HTTPException) as exc:
+            if _sites_cache["data"] is not None:  # SL is down: serve the old list
+                logger.warning(f"Sites refresh failed, using stale cache: {exc}")
                 return _sites_cache["data"]
+            if isinstance(exc, HTTPException):
+                raise
             raise HTTPException(status_code=502, detail="Failed to fetch stops")
 
-        data = response.json()
         sites = data if isinstance(data, list) else data.get("sites", [])
         _sites_cache["data"] = sites
-        _sites_cache["timestamp"] = current_time
+        _sites_cache["timestamp"] = time.time()
         return sites
 
 
@@ -330,8 +346,6 @@ async def root():
 @api_router.get("/stops/search")
 async def search_stops(q: str = Query(..., min_length=2)):
     """Smart stop search — synonym matching + local cache + v2 stop-finder."""
-    import asyncio
-
     results_map: dict[str, StopSearchResult] = {}
 
     # 0) Check synonym/keyword matches first (instant, in-memory)
@@ -377,10 +391,11 @@ async def search_stops(q: str = Query(..., min_length=2)):
     async def v2_search():
         """SL v2 stop-finder for fuzzy matching + global IDs + locality"""
         try:
-            async with httpx.AsyncClient(timeout=3.0) as http:
+            async with get_http_client() as http:
                 response = await http.get(
                     f"{SL_JOURNEYPLANNER_V2_BASE}/stop-finder",
                     params={"name_sf": q, "type_sf": "any", "any_obj_filter_sf": 2},
+                    timeout=3.0,
                 )
                 if response.status_code == 200:
                     data = response.json()
@@ -444,7 +459,7 @@ async def get_departures(
 ):
     """Get real-time departures for a specific stop/station"""
     try:
-        async with await get_http_client() as http:
+        async with get_http_client() as http:
             response = await http.get(
                 f"{SL_TRANSPORT_BASE}/sites/{site_id}/departures",
                 params={"forecast": forecast},
@@ -502,26 +517,20 @@ async def get_departures(
         raise HTTPException(status_code=502, detail="Failed to connect to SL API")
 
 
+def to_stockholm(iso_str: str) -> datetime:
+    """Parse an ISO time as Stockholm time (naive input is assumed to be Stockholm)."""
+    dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+    tz = ZoneInfo("Europe/Stockholm")
+    return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
+
+
 def calculate_display_time(time_str: Optional[str]) -> str:
     """Calculate display time from ISO timestamp"""
     if not time_str:
         return "?"
     try:
-        # Parse the time - SL API returns local time (Stockholm timezone)
-        dt = datetime.fromisoformat(time_str.replace("Z", "+00:00"))
-        
-        # Use proper Stockholm timezone with daylight saving time
-        stockholm_tz = ZoneInfo('Europe/Stockholm')
-        now = datetime.now(stockholm_tz)
-        
-        # Convert dt to Stockholm timezone if it's in UTC
-        if dt.tzinfo == timezone.utc:
-            dt = dt.astimezone(stockholm_tz)
-        elif dt.tzinfo is None:
-            # If dt has no timezone, assume it's Stockholm time
-            dt = dt.replace(tzinfo=stockholm_tz)
-        
-        diff = (dt - now).total_seconds() / 60
+        dt = to_stockholm(time_str)
+        diff = (dt - datetime.now(dt.tzinfo)).total_seconds() / 60
 
         if diff < 1:
             return "Nu"
@@ -543,14 +552,14 @@ def point_coords(point):
 async def plan_trip(
     origin_id: str = Query(..., description="Origin stop global ID"),
     dest_id: str = Query(..., description="Destination stop global ID"),
-    date: Optional[str] = Query(None, description="Date in YYYY-MM-DD format (default: today)"),
-    time: Optional[str] = Query(None, description="Time in HH:MM format (default: now)"),
+    date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="Date in YYYY-MM-DD format (default: today)"),
+    time: Optional[str] = Query(None, pattern=r"^\d{2}:\d{2}$", description="Time in HH:MM format (default: now)"),
     time_type: Optional[str] = Query("departure", description="Time type: 'departure' or 'arrival'"),
     transport_modes: Optional[str] = Query(None, description="Comma-separated transport modes: BUS,METRO,TRAIN,TRAM,SHIP"),
 ):
     """Plan a trip using SL Journey Planner v2 with advanced options"""
     try:
-        async with await get_http_client() as http:
+        async with get_http_client() as http:
             params = {
                 "name_origin": origin_id,
                 "name_destination": dest_id,
@@ -680,19 +689,7 @@ def format_time(iso_str: str) -> str:
     if not iso_str:
         return "?"
     try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        
-        # Use Stockholm timezone with daylight saving time
-        stockholm_tz = ZoneInfo('Europe/Stockholm')
-        
-        # Convert dt to Stockholm timezone if it's in UTC
-        if dt.tzinfo == timezone.utc:
-            dt = dt.astimezone(stockholm_tz)
-        elif dt.tzinfo is None:
-            # If dt has no timezone, assume it's Stockholm time
-            dt = dt.replace(tzinfo=stockholm_tz)
-        
-        return dt.strftime("%H:%M")
+        return to_stockholm(iso_str).strftime("%H:%M")
     except Exception:
         return iso_str
 
@@ -703,7 +700,7 @@ async def get_lines(
 ):
     """Get all lines, optionally filtered by transport mode"""
     try:
-        async with await get_http_client() as http:
+        async with get_http_client() as http:
             response = await http.get(
                 f"{SL_TRANSPORT_BASE}/lines",
                 params={"transport_authority_id": 1},
@@ -732,7 +729,7 @@ async def get_lines(
 async def nearby_stops(
     lat: float = Query(..., description="Latitude"),
     lon: float = Query(..., description="Longitude"),
-    radius: int = Query(1000, description="Radius in meters"),
+    radius: int = Query(1000, ge=50, le=5000, description="Radius in meters"),
 ):
     """Find nearby stops using cached sites list and distance calculation"""
     import math
@@ -782,7 +779,6 @@ app.include_router(api_router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
     allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
