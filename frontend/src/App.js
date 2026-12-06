@@ -66,7 +66,7 @@ const LineBadge = ({ line, mode }) => {
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
 const useVehicles = (requests) => {
   const key = JSON.stringify(requests);
-  const [state, setState] = useState({ key: "", vehicles: [], routes: [], configured: true, failed: false });
+  const [state, setState] = useState({ key: "", vehicles: [], routes: [], paths: [], configured: true, failed: false });
   useEffect(() => {
     const reqs = JSON.parse(key);
     let stale = false;
@@ -79,9 +79,9 @@ const useVehicles = (requests) => {
         const asked = res.filter((_, i) => reqs[i]);
         if (asked.length && asked.every((r) => !r)) {
           // the backend did not answer: keep what we showed, and say so
-          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], configured: true }), failed: true }));
+          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], paths: [], configured: true }), failed: true }));
         } else {
-          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null),
+          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null), paths: res.map((r) => r?.path || null),
             configured: res.every((r) => r?.configured !== false), failed: false });
         }
         // the backend says how soon to ask again: slower while the vehicle is far off
@@ -103,8 +103,8 @@ const VehicleNote = ({ children }) => <p className="text-xs text-muted-foregroun
 
 // Where the vehicle of one departure is right now
 const VehicleBox = ({ departure, stop }) => {
-  const { vehicles, routes, loaded, configured, failed } = useVehicles([
-    { at: [departure.expected || departure.scheduled], stop_point_id: [departure.stop_point_id] },
+  const { vehicles, routes, paths, loaded, configured, failed } = useVehicles([
+    { at: [departure.expected || departure.scheduled], stop_point_id: [departure.stop_point_id], line: departure.line, mode: departure.transport_mode },
   ]);
   const vehicle = vehicles[0];
   const route = routes[0]?.length > 1 ? routes[0] : null;
@@ -116,7 +116,7 @@ const VehicleBox = ({ departure, stop }) => {
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={`Karta över linje ${departure.line} mot ${departure.destination}`}>
-          <VehicleMap vehicle={vehicle} route={route} mode={departure.transport_mode} stop={stop} />
+          <VehicleMap vehicle={vehicle} route={route} path={paths[0]} mode={departure.transport_mode} stop={stop} />
         </MapBox>
       </div>
       {route && (

@@ -135,12 +135,13 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
-// A departure's vehicle, the stops it has left (straight lines between them: no shape data) and the board's own stop
-export const VehicleMap = ({ vehicle, route, mode, stop }) => {
+// A departure's vehicle, the stops it has ahead and the board's own stop. Rail follows the real track (`path`);
+// without one the line goes straight from stop to stop
+export const VehicleMap = ({ vehicle, route, path, mode, stop }) => {
   const here = vehicle && [vehicle.lat, vehicle.lon];
-  const line = route ? route.map((p) => [p.lat, p.lon]) : [];
+  const line = path || (route ? route.map((p) => [p.lat, p.lon]) : []);
   const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
-  const points = [here, ...line, mine].filter(Boolean);
+  const points = [here, ...line, ...(route || []).map((p) => [p.lat, p.lon]), mine].filter(Boolean);
   return (
     <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
       <BaseTiles />

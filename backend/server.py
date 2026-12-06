@@ -9,6 +9,8 @@ import unicodedata
 import re
 import asyncio
 import gzip
+import json
+import math
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
@@ -889,9 +891,11 @@ async def _load_realtime():
         raise HTTPException(status_code=502, detail="Realtime feed error")
     updates, vehicles = (_parse_feed(r.content) for r in responses)
     stops = {}  # GTFS stop id -> [(unix time, trip id)]
-    routes = {}  # trip id -> its upcoming GTFS stop ids, in order
+    routes = {}  # trip id -> [(GTFS stop id, unix time)] in order; the feed keeps stops the trip has already passed
     for e in updates.entity:
-        routes[e.trip_update.trip.trip_id] = [u.stop_id for u in e.trip_update.stop_time_update]
+        routes[e.trip_update.trip.trip_id] = [
+            (u.stop_id, u.departure.time or u.arrival.time) for u in e.trip_update.stop_time_update
+        ]
         for u in e.trip_update.stop_time_update:
             for ts in {u.arrival.time, u.departure.time} - {0}:
                 stops.setdefault(u.stop_id, []).append((ts, e.trip_update.trip.trip_id))
@@ -931,9 +935,67 @@ def poll_interval(whens, now):
     return 120
 
 
-def trip_route(realtime, places, trip):
-    """The stops a trip still has ahead, as [{name, lat, lon}] (stops we have no coordinates for are skipped)."""
-    return [places[s] for s in realtime["routes"].get(trip, []) if s in places]
+# Track of every SL rail line, built from OpenStreetMap by tools/build_rail_lines.py: {"10": [[lat, lon], ...]}
+try:
+    RAIL_LINES = json.loads((ROOT_DIR / "rail_lines.json").read_text())
+except (OSError, ValueError):
+    RAIL_LINES = {}  # without it the map falls back to straight lines between stops
+RAIL_MODES = {"METRO", "TRAIN", "TRAM"}  # buses reuse the numbers (40, 43...), and have too many stops to need this
+OFF_TRACK = 200  # metres: a stop further than this from the line is not on it (real stops sit 10-90 m off, a few 160)
+
+
+def _locate(path, point):
+    """Nearest spot on the path: (distance in metres, position along it as segment index + 0..1)."""
+    ky = 111_320
+    kx = ky * math.cos(math.radians(point[0]))
+    best = (float("inf"), 0.0)
+    for i in range(len(path) - 1):
+        ax, ay = (path[i][1] - point[1]) * kx, (path[i][0] - point[0]) * ky
+        bx, by = (path[i + 1][1] - point[1]) * kx, (path[i + 1][0] - point[0]) * ky
+        dx, dy = bx - ax, by - ay
+        t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / (dx * dx + dy * dy)))
+        d = math.hypot(ax + t * dx, ay + t * dy)
+        if d < best[0]:
+            best = (d, i + t)
+    return best
+
+
+def _at(path, pos):
+    i = min(int(pos), len(path) - 2)
+    t = pos - i
+    return [path[i][0] + t * (path[i + 1][0] - path[i][0]), path[i][1] + t * (path[i + 1][1] - path[i][1])]
+
+
+def rail_path(line, mode, stops, vehicle=None):
+    """The line's track from the vehicle (or the first stop ahead) to the last stop, or None.
+    `stops` are the stops still ahead, in order, as [lat, lon]."""
+    path = RAIL_LINES.get(line)
+    if mode not in RAIL_MODES or not path or len(stops) < 2:
+        return None
+    spots = [_locate(path, p) for p in stops]
+    if any(d > OFF_TRACK for d, _ in spots):
+        return None  # the timetable runs somewhere this line's track does not (OSM can lag behind SL)
+    order = [pos for _, pos in spots]
+    if not (all(b >= a - 0.5 for a, b in zip(order, order[1:])) or all(b <= a + 0.5 for a, b in zip(order, order[1:]))):
+        return None  # the stops jump back and forth along the track: a loop or a wrong match
+    first, last = spots[0], spots[-1]
+    start = first
+    if vehicle:
+        v = _locate(path, vehicle)
+        if v[0] <= OFF_TRACK:
+            start = v
+    a, b = start[1], last[1]
+    if a == b:
+        return None
+    lo, hi = sorted((a, b))
+    piece = [_at(path, lo)] + path[int(lo) + 1 : int(hi) + 1 if hi > int(hi) else int(hi)] + [_at(path, hi)]
+    return piece if a < b else piece[::-1]
+
+
+def trip_route(realtime, places, trip, now):
+    """The stops a trip still has ahead, as [{name, lat, lon}]. Stops we have no coordinates for are skipped,
+    and so are stops it left more than a minute ago."""
+    return [places[s] for s, ts in realtime["routes"].get(trip, []) if s in places and (not ts or ts > now - 60)]
 
 
 @api_router.get("/vehicle")
@@ -941,6 +1003,8 @@ async def vehicle_position(
     at: List[str] = Query(..., max_length=12, description="Time at each stop, ISO 8601 (same order as the ids)"),
     stop_point_id: List[int] = Query([], description="SL stop point ids (departure board)"),
     platform_id: List[str] = Query([], description="Journey planner platform ids (trips)"),
+    line: Optional[str] = Query(None, max_length=4, description="Line number on the board: adds the track of rail lines"),
+    mode: Optional[str] = Query(None, max_length=5, description="METRO, TRAIN or TRAM (with line)"),
 ):
     """Live position of the vehicle expected at these stops at these times (first stop that matches wins), or {"vehicle": null}."""
     ids = stop_point_id or platform_id
@@ -956,16 +1020,23 @@ async def vehicle_position(
     gids = all_gids["point" if stop_point_id else "platform"]
     realtime = await cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime)
     poll = poll_interval(whens, time.time())
+
+    def answer(vehicle, route):
+        stops = [[p["lat"], p["lon"]] for p in route or []]
+        here = [vehicle["lat"], vehicle["lon"]] if vehicle else None
+        path = rail_path(line, mode, stops, here) if line else None
+        return {"vehicle": vehicle, "route": route, "path": path, "poll": poll, "configured": True}
+
     route = None  # the first matched trip's remaining stops, even when its vehicle is not reporting
     for ident, when in zip(ids, whens):
         trip = match_trip(realtime["stops"], gids.get(ident), when)
         if trip and route is None:
-            route = trip_route(realtime, all_gids["place"], trip)
+            route = trip_route(realtime, all_gids["place"], trip, time.time())
         vehicle = realtime["positions"].get(trip) if trip else None
         # a vehicle that stopped reporting is not "live"
         if vehicle and time.time() - vehicle["timestamp"] <= 180:
-            return {"vehicle": vehicle, "route": route, "poll": poll, "configured": True}
-    return {"vehicle": None, "route": route, "poll": poll, "configured": True}
+            return answer(vehicle, route)
+    return answer(None, route)
 
 
 # ── App setup ────────────────────────────────────────────────────

@@ -2,6 +2,8 @@ import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import server
 
 
@@ -74,9 +76,10 @@ def test_match_trip():
 
 def test_trip_route_skips_unknown_stops():
     places = {"A": {"name": "A", "lat": 1, "lon": 2}, "C": {"name": "C", "lat": 3, "lon": 4}}
-    realtime = {"routes": {"t": ["A", "B", "C"]}}
-    assert [p["name"] for p in server.trip_route(realtime, places, "t")] == ["A", "C"]
-    assert server.trip_route(realtime, places, "other") == []
+    realtime = {"routes": {"t": [("A", 1000), ("B", 1100), ("C", 1200)]}}
+    assert [p["name"] for p in server.trip_route(realtime, places, "t", now=900)] == ["A", "C"]
+    assert server.trip_route(realtime, places, "other", now=900) == []
+    assert [p["name"] for p in server.trip_route(realtime, places, "t", now=1100)] == ["C"]  # A is behind us
 
 
 def test_poll_interval_slows_down_with_distance():
@@ -140,3 +143,37 @@ def test_search_query_is_bounded():
 
     client = TestClient(server.app)
     assert client.get("/api/stops/search", params={"q": "x" * 61}).status_code == 422
+
+
+def test_rail_path_cuts_the_track_between_vehicle_and_last_stop(monkeypatch):
+    track = [[59.0, 18.0], [59.0, 18.1], [59.0, 18.2]]
+    monkeypatch.setitem(server.RAIL_LINES, "99", track)
+    stops = [[59.0003, 18.05], [59.0003, 18.15]]  # a few metres off the track, as real stops are
+
+    piece = server.rail_path("99", "METRO", stops)
+    assert piece[0][1] == pytest.approx(18.05, abs=1e-3) and piece[-1][1] == pytest.approx(18.15, abs=1e-3)
+    assert [59.0, 18.1] in piece  # the bend between them is kept
+
+    back = server.rail_path("99", "METRO", stops[::-1])  # other direction: same track, reversed
+    assert back == piece[::-1]
+
+    with_vehicle = server.rail_path("99", "METRO", stops, vehicle=[59.0, 18.12])
+    assert with_vehicle[0][1] == pytest.approx(18.12, abs=1e-3)  # starts where the vehicle is
+
+    assert server.rail_path("99", "BUS", stops) is None  # buses reuse line numbers
+    assert server.rail_path("98", "METRO", stops) is None  # unknown line
+    assert server.rail_path("99", "METRO", [[59.1, 18.05], [59.1, 18.15]]) is None  # stops are not on this track
+    assert server.rail_path("99", "METRO", stops[:1]) is None
+    detour = [[59.0003, 18.05], [59.0003, 18.15], [59.0003, 18.02]]  # goes back: not one run along the track
+    assert server.rail_path("99", "METRO", detour) is None
+    assert server.rail_path("99", "METRO", [[59.0003, 18.05], [59.05, 18.1], [59.0003, 18.15]]) is None  # a stop far off
+
+
+def test_rail_lines_file_is_sane():
+    expected = {"7", "10", "11", "12", "13", "14", "17", "18", "19", "21", "25", "26", "27", "28", "29",
+                "30", "31", "40", "41", "43", "48"}
+    assert expected <= set(server.RAIL_LINES)
+    for line, path in server.RAIL_LINES.items():
+        assert len(path) >= 2, line
+        assert all(58.5 < lat < 60.2 and 16.8 < lon < 19.2 for lat, lon in path), line  # Stockholm region
+        assert all(server._locate(path, p)[0] < 1 for p in path[:: max(1, len(path) // 10)]), line  # self-consistent
