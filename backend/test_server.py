@@ -32,3 +32,9 @@ def test_stale_cache_used_when_sl_is_down():
 
     server._client = Down()
     assert asyncio.run(server.get_cached_sites()) == [{"id": 1}]
+
+
+def test_hubs_outrank_small_stops():
+    assert server.size_boost({"stop_areas": [1] * 5}) > server.size_boost({"stop_areas": [1]})
+    assert server.size_boost({}) == 0
+    assert server.size_boost({"stop_areas": [1] * 11}) == server.size_boost({"stop_areas": [1] * 10})  # capped

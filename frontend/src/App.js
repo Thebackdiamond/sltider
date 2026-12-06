@@ -258,8 +258,8 @@ const MapFallback = () => (
   <div className="h-full w-full flex items-center justify-center text-sm text-muted-foreground" role="status">Laddar karta...</div>
 );
 
-// Debounced, abortable stop search
-const useStopSearch = (query) => {
+// Debounced, abortable stop search; stops the user picked before (`recents`, newest first) come first
+const useStopSearch = (query, recents) => {
   const [state, setState] = useState({ query: "", results: [], error: false });
 
   useEffect(() => {
@@ -278,7 +278,12 @@ const useStopSearch = (query) => {
 
   const active = query.length >= 2;
   const searching = active && state.query !== query;
-  return { results: active ? state.results : [], searching, error: active && !searching && state.error };
+  const rank = (stop) => {
+    const i = recents.findIndex((r) => r.id === stop.id);
+    return i < 0 ? recents.length : i;
+  };
+  const results = active ? [...state.results].sort((a, b) => rank(a) - rank(b)) : [];
+  return { results, searching, error: active && !searching && state.error };
 };
 
 // Notification hook for departure alerts
@@ -392,13 +397,13 @@ const Home = () => {
   const [userLocation, setUserLocation] = useState(null);
   const [nearbyView, setNearbyView] = useState("map"); // "map" or "list"
 
-  const search = useStopSearch(searchQuery);
-  const fromSearch = useStopSearch(tripFrom ? "" : tripFromQuery);
-  const toSearch = useStopSearch(tripTo ? "" : tripToQuery);
+  const { recents, addRecent, clearRecents } = useRecentSearches();
+  const search = useStopSearch(searchQuery, recents);
+  const fromSearch = useStopSearch(tripFrom ? "" : tripFromQuery, recents);
+  const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents);
 
   const { favorites, addFavorite, removeFavorite, isFavorite } = useFavorites();
-  const { recents, addRecent, clearRecents } = useRecentSearches();
-  const { permission: notifPerm, alerts, requestPermission, addAlert, removeAlert, hasAlert } = useNotifications();
+    const { permission: notifPerm, alerts, requestPermission, addAlert, removeAlert, hasAlert } = useNotifications();
 
   // Restore the last station, else T-Centralen
   useEffect(() => {

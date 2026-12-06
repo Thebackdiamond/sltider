@@ -291,6 +291,11 @@ def match_synonyms(query: str) -> list[tuple[str, int]]:
     return list(hits.items())
 
 
+def size_boost(site: dict) -> int:
+    """Hubs (many stop areas, e.g. Odenplan 3, Stockholm City 11) rank above same-quality small stops."""
+    return min(len(site.get("stop_areas") or []), 10) * 6
+
+
 def score_match(query: str, name: str) -> int:
     """Score a stop name against a query. Higher = better match."""
     q = query.lower().strip()
@@ -364,7 +369,7 @@ async def search_stops(q: str = Query(..., min_length=2)):
                 # Check if this site matches a synonym hit
                 syn_score = 0
                 for syn_name in synonym_names:
-                    if syn_name == site_name_lower or syn_name in site_name_lower or site_name_lower.startswith(syn_name):
+                    if syn_name == site_name_lower:  # exact only: 'sundbyberg' must not boost 'Sundbybergs skola'
                         syn_score = synonym_scores.get(syn_name, 0)
                         break
 
@@ -374,6 +379,8 @@ async def search_stops(q: str = Query(..., min_length=2)):
                 final_score = max(sc, syn_score)
 
                 if final_score > 0:
+                    if final_score < 2000:  # curated synonym scores already carry their own weights
+                        final_score += size_boost(site)
                     sid = str(site.get("id", ""))
                     results_map[sid] = StopSearchResult(
                         id=sid,
