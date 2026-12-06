@@ -2,16 +2,86 @@
 
 /* Glassmorphism header */
 .glass-header {
-    @apply sticky top-0 z-50 backdrop-blur-2xl border-b;
-    background: rgba(10, 10, 10, 0.7);
+    @apply relative z-50 backdrop-blur-2xl border-b;
+    background: hsl(var(--background) / 0.85);
     border-color: rgba(255, 255, 255, 0.1);
+}
+
+@media (min-height: 40em) {
+    .glass-header {
+        position: sticky;
+        top: 0;
+    }
+
+    /* keep focused controls out from under the sticky header */
+    /* on main only: padding the whole page also moves it when the header itself takes focus */
+    main * {
+        scroll-margin-top: 12rem;
+    }
+}
+
+/* Short, wide screens (phones in landscape): spend width to save height */
+@media (max-height: 40em) and (min-width: 35em) {
+    .header-layout {
+        display: flex;
+        align-items: flex-start;
+        gap: 1rem;
+    }
+
+    .glass-header {
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+
+    /* line up with the search row, not with the open results */
+    .header-title {
+        min-height: 3.5rem;
+        margin-bottom: 0;
+    }
+
+    .header-search {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .app-main {
+        padding-top: 0.75rem;
+    }
+
+    .app-tabs {
+        margin-bottom: 0.75rem;
+    }
+
+    .board-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+
+    .board-title {
+        margin-bottom: 0;
+        gap: 1rem;
+    }
+}
+
+/* Long Swedish names hyphenate (lang="sv"), and break anywhere only as a last resort */
+main {
+    hyphens: auto;
+    overflow-wrap: anywhere;
+}
+
+main :is(h2, h3) {
+    text-wrap: balance;
 }
 
 /* Technical grid card */
 .tech-card {
     @apply border rounded-none md:rounded-lg shadow-none;
-    background: #141414;
-    border-color: #262626;
+    background: hsl(var(--card));
+    border-color: hsl(var(--border));
 }
 
 /* Departure row hover */
@@ -20,29 +90,29 @@
 }
 
 .departure-row:hover {
-    background: #1A1A1A;
-    border-color: rgba(255, 255, 255, 0.2);
+    background: hsl(var(--secondary));
 }
 
 /* Live pulse indicator */
 .live-pulse {
     @apply w-2 h-2 rounded-full bg-red-500;
-    animation: pulse-live 2s ease-in-out infinite;
+    animation: pulse-live 1s ease-in-out 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .live-pulse {
+        animation: none;
+    }
 }
 
 /* Time display */
 .time-display {
-    @apply font-display font-black tracking-tighter;
+    @apply font-display font-black tracking-tighter whitespace-nowrap;
 }
 
 /* Small label style */
 .small-label {
-    @apply text-xs font-bold uppercase tracking-[0.2em] text-neutral-400;
-}
-
-/* Search input override for dark theme */
-.search-input {
-    @apply bg-transparent border-0 focus:ring-0 text-white placeholder:text-neutral-500;
+    @apply text-xs font-bold uppercase tracking-widest break-words text-neutral-400;
 }
 
 /* Transit mode line badges */
@@ -90,5 +160,15 @@
 /* Skeleton loading */
 .skeleton {
     @apply animate-pulse rounded;
-    background: #262626;
+    background: hsl(var(--border));
+}
+
+/* 44px touch target around a small icon */
+.icon-btn {
+    @apply inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded;
+}
+
+/* Darken the light OpenStreetMap tiles */
+.map-tiles {
+    filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
 }

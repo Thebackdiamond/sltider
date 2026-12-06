@@ -84,6 +84,7 @@ class Departure(BaseModel):
     scheduled: Optional[str] = None
     expected: Optional[str] = None
     transport_mode: str
+    state: Optional[str] = None
     deviations: Optional[List[str]] = None
 
 
@@ -481,6 +482,7 @@ async def get_departures(
                         scheduled=scheduled,
                         expected=expected,
                         transport_mode=transport_mode,
+                        state=dep.get("state"),
                         deviations=[d.get("message", "") for d in dep.get("deviations", [])]
                         if dep.get("deviations")
                         else None,
@@ -583,7 +585,7 @@ async def plan_trip(
             if response.status_code != 200:
                 logger.error(f"Journey planner error: {response.status_code}")
                 logger.error(f"Response: {response.text}")
-                return TripPlanResponse(trips=[])
+                raise HTTPException(status_code=502, detail="Journey planner error")
 
             data = response.json()
             journeys = data.get("journeys", [])

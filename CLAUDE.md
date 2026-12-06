@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+"SL Sök": a search, departures, trip planner and nearby-stops app for Stockholm public transit (SL). A React frontend talks to a FastAPI backend that proxies the keyless Trafiklab APIs (SL Transport v1 and SL Journey Planner v2). UI text is in Swedish. There is no database; user state lives in `localStorage` (`sl-*` keys). `memory/PRD.md` holds the product requirements and backlog, but check it against the code (it mentions MongoDB, which is not used, and an outdated refresh interval).
+
+## Commands
+
+Backend (from `backend/`):
+
+```bash
+pip install -r requirements.txt
+uvicorn server:app --reload --port 8000
+```
+
+Frontend (from `frontend/`, Yarn 1 per `packageManager`; a `package-lock.json` is also committed):
+
+```bash
+yarn install
+yarn start                                  # dev server on :3000
+yarn build
+yarn test --watchAll=false                  # Jest via craco
+yarn test --watchAll=false path/to/x.test.js   # single file
+```
+
+The only tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has none. There is no lint script, and ESLint is disabled in `craco.config.js`.
+
+Env vars: `frontend/.env` sets `REACT_APP_BACKEND_URL` (the frontend appends `/api`) and `ENABLE_HEALTH_CHECK` (loads the webpack plugins in `frontend/plugins/health-check/`). `backend/.env` sets `CORS_ORIGINS` (comma-separated).
+
+## Architecture
+
+### Backend (`backend/server.py`, single file)
+
+All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `lines`, `nearby`.
+
+- The full SL sites list is cached in memory for 10 minutes (`get_cached_sites`), pre-warmed at startup, and used by both search and nearby (haversine distance).
+- Stop search merges three sources: the hand-curated `STATION_DATA` synonym/weight table (scores 2000+, so it outranks everything), `score_match` over the cached sites (with å/ä/ö normalization), and the SL v2 `stop-finder`, which adds locality and `global_id` but is only waited on briefly so a slow response does not block local results.
+- A stop has two identifiers: the short site `id` (used for departures) and `global_id` (preferred for trip planning). v2 results are merged into local ones by deriving the short id from `stopId` (strip the `18` prefix and leading zeros).
+- `/trips` returns 502 when the journey planner responds with a non-200 status. Transport modes are inferred from Swedish product names. Times are returned as `HH:MM` in `Europe/Stockholm`.
+
+### Frontend (`frontend/src/`)
+
+- Nearly the whole app is in `App.js`: small components, the `useStopSearch` / `useFavorites` / `useRecentSearches` / `useNotifications` hooks, and one `Home` component holding all state for the three tabs (departures, planner, nearby map/list using react-leaflet).
+- The departure board is loaded by a single effect in `Home` (stop change, manual refresh, 15-second poll). `useNotifications` polls watched stops separately.
+- Alert rules live in `lib/departures.js`. They compare `display_time` strings (`"Nu"`, `"1 min"` ... `"3 min"`), so changing the backend or SL display format affects alerts. Cancellation is detected from `state` or an "Inställd" deviation.
+- Map tiles are keyless OpenStreetMap tiles, darkened with `.map-tiles` in `App.css`.
+- Use the color tokens (`bg-card`, `bg-secondary`, `border-border`) rather than hex values, and `.icon-btn` for icon-only buttons.
+- `@/` aliases `src/` (`craco.config.js`, `jsconfig.json`). `components/ui/` holds only the shadcn/ui components in use (button, input, sonner, tabs); add others with the shadcn CLI (`components.json`) when needed, and update both lockfiles. Styling is Tailwind with a dark theme; custom classes such as `line-badge-*` are in `App.css` / `index.css`.
+
+## Deployment
+
+Vercel, configured in the root `vercel.json` as two services: the frontend at `/` and the backend at `/_/backend`. `index.js` includes Vercel Analytics and Speed Insights.
+
+## Repository quirks
+
+- Git internals (`HEAD`, `config`, `index`, `hooks/`, `objects/`, `refs/`, `logs/`, `COMMIT_EDITMSG` and related files) are committed at the repo root by mistake. They are not the live repository (that is `.git/`); do not edit or rely on them.
+- The root ignore file is named `gitignore.txt`, so git does not apply it. `.env` files, `memory/test_credentials.md` and `__pycache__` are tracked; check what you stage.
