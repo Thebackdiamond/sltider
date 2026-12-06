@@ -38,3 +38,34 @@ def test_hubs_outrank_small_stops():
     assert server.size_boost({"stop_areas": [1] * 5}) > server.size_boost({"stop_areas": [1]})
     assert server.size_boost({}) == 0
     assert server.size_boost({"stop_areas": [1] * 11}) == server.size_boost({"stop_areas": [1] * 10})  # capped
+
+
+def test_trip_leg_carries_route_shape():
+    leg = {
+        "origin": {"coord": [59.0, 18.0]}, "destination": {"coord": [59.1, 18.1]},
+        "transportation": {"product": {"name": "Tunnelbana"}},
+        "coords": [[59.0, 18.0], [59.05, 18.05], [59.1, 18.1]],
+        "stopSequence": [{"name": "A", "coord": [59.0, 18.0]}, {"name": "B", "coord": [59.1, 18.1]}],
+    }
+
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"journeys": [{"legs": [leg]}]}
+
+    class Client:
+        async def get(self, *a, **k):
+            return Resp()
+
+    server._client = Client()
+    got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips[0].legs[0]
+    assert len(got.path) == 3 and [s.name for s in got.stops] == ["A", "B"]
+
+
+def test_match_trip():
+    stops = {"S": [(1000, "a"), (1010, "a"), (1100, "b"), (3000, "c")]}
+    assert server.match_trip(stops, "S", 1005) == "a"
+    assert server.match_trip(stops, "S", 1090) == "b"
+    assert server.match_trip(stops, "S", 2000) is None  # nothing near
+    assert server.match_trip(stops, "X", 1000) is None  # unknown stop
+    assert server.match_trip({"S": [(1000, "a"), (1010, "b")]}, "S", 1005) is None  # too close to call

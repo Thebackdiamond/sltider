@@ -24,6 +24,7 @@ import {
   AlertTriangle,
   History,
   LocateFixed,
+  Radio,
   X,
   Footprints,
   Bell,
@@ -58,8 +59,74 @@ const LineBadge = ({ line, mode }) => {
   );
 };
 
+// Live vehicle positions (Trafiklab realtime, via our backend). One request per entry of `requests`
+// ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
+const useVehicles = (requests) => {
+  const key = JSON.stringify(requests);
+  const [state, setState] = useState({ key: "", vehicles: [], configured: true });
+  useEffect(() => {
+    const reqs = JSON.parse(key);
+    let stale = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const res = await Promise.all(reqs.map((params) =>
+        params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data).catch(() => null) : null));
+      if (!stale) setState({ key, vehicles: res.map((r) => r?.vehicle || null), configured: res.every((r) => r?.configured !== false) });
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { stale = true; clearInterval(timer); };
+  }, [key]);
+  return { ...state, loaded: state.key === key };
+};
+
+const VehicleNote = ({ children }) => <p className="text-xs text-muted-foreground py-2" role="status">{children}</p>;
+
+// Where the vehicle of one departure is right now
+const VehicleBox = ({ departure, stop }) => {
+  const { vehicles, loaded, configured } = useVehicles([
+    { at: [departure.expected || departure.scheduled], stop_point_id: [departure.stop_point_id] },
+  ]);
+  const vehicle = vehicles[0];
+  if (!loaded) return <VehicleNote>Letar efter fordonet...</VehicleNote>;
+  if (!configured) return <VehicleNote>Livepositioner är inte aktiverade.</VehicleNote>;
+  if (!vehicle) return <VehicleNote>Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.</VehicleNote>;
+  return (
+    <div className="pt-2">
+      <div className="h-56 rounded overflow-hidden">
+        <Suspense fallback={<MapFallback />}>
+          <VehicleMap vehicle={vehicle} stop={stop} />
+        </Suspense>
+      </div>
+      <VehicleNote>Gul pil: fordonet just nu. Uppdateras var 15:e sekund.</VehicleNote>
+    </div>
+  );
+};
+
+// The trip map with the live vehicle of each leg
+const TripMapLive = ({ legs }) => {
+  const { vehicles } = useVehicles(legs.map((leg) => {
+    const all = (leg.stops || []).filter((s) => s.platform_id && s.time);
+    const ended = all.length && new Date(all[all.length - 1].time) < Date.now(); // vehicle is past this leg
+    const stops = all.slice(0, 8);
+    return stops.length && !ended && leg.transport_mode !== "OTHER"
+      ? { at: stops.map((s) => s.time), platform_id: stops.map((s) => s.platform_id) }
+      : null;
+  }));
+  const live = vehicles.filter(Boolean).length;
+  return (
+    <>
+      <Suspense fallback={<MapFallback />}>
+        <TripMap legs={legs} vehicles={vehicles} />
+      </Suspense>
+      {live > 0 && <span className="sr-only" role="status">{live} fordon visas live på kartan</span>}
+    </>
+  );
+};
+
 // Departure row component
-const DepartureRow = ({ departure, onToggleAlert, isAlerted }) => {
+const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
+  const [showVehicle, setShowVehicle] = useState(false);
   const hasDeviation = departure.deviations && departure.deviations.length > 0;
   const cancelled = isCancelled(departure);
   const alertLabel = `${isAlerted ? "Ta bort bevakning" : "Bevaka avgång"} för linje ${departure.line} mot ${departure.destination}`;
@@ -80,6 +147,17 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted }) => {
         )}
       </div>
       <div className="ml-auto flex items-center gap-1 sm:gap-3">
+        {departure.stop_point_id && !cancelled && (
+          <button
+            onClick={() => setShowVehicle((v) => !v)}
+            className={`icon-btn ${showVehicle ? "text-highlight" : "text-muted-foreground hover:text-foreground"}`}
+            title="Visa fordonet på karta"
+            aria-label={`Visa fordonet för linje ${departure.line} mot ${departure.destination} på karta`}
+            aria-expanded={showVehicle}
+          >
+            <Radio className="w-4 h-4" />
+          </button>
+        )}
         {onToggleAlert && !cancelled && (
           <button
             onClick={() => onToggleAlert(departure)}
@@ -96,6 +174,7 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted }) => {
           {departure.display_time}
         </span>
       </div>
+      {showVehicle && <div className="w-full basis-full"><VehicleBox departure={departure} stop={stop} /></div>}
     </div>
   );
 };
@@ -146,6 +225,7 @@ const SearchStatus = ({ query, search }) => {
 // Trip planner origin / destination field with suggestions
 const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQuery, search }) => {
   const [open, setOpen] = useState(false);
+  const [mapId, setMapId] = useState(null);
   const ref = useDismiss(useCallback(() => setOpen(false), []));
   return (
   <div className="space-y-2 min-w-0">
@@ -175,12 +255,18 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
       {open && !stop && search.results.length > 0 && (
         <div className="absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg max-h-48 overflow-y-auto">
           {search.results.map((s) => (
-            <button type="button" key={s.id} data-result
-              onClick={() => { setStop(s); setQuery(""); }}
-              className="w-full text-left min-h-11 px-4 py-3 hover:bg-secondary flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
-              <StopName name={s.name} locality={s.locality} className="text-foreground text-sm" />
-            </button>
+            <div key={s.id}>
+              <div className="flex items-center">
+                <button type="button" data-result
+                  onClick={() => { setStop(s); setQuery(""); }}
+                  className="flex-1 min-w-0 text-left min-h-11 px-4 py-3 hover:bg-secondary flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                  <StopName name={s.name} locality={s.locality} className="text-foreground text-sm" />
+                </button>
+                <ShowOnMap stop={s} open={mapId === s.id} onToggle={() => setMapId(mapId === s.id ? null : s.id)} />
+              </div>
+              {mapId === s.id && <StopMapBox stop={s} />}
+            </div>
           ))}
         </div>
       )}
@@ -254,6 +340,29 @@ const useRecentSearches = () => {
 // Leaflet (about 40 kB gzipped) loads only when a map is first shown
 const NearbyMap = lazy(() => import("@/Maps").then((m) => ({ default: m.NearbyMap })));
 const TripMap = lazy(() => import("@/Maps").then((m) => ({ default: m.TripMap })));
+const VehicleMap = lazy(() => import("@/Maps").then((m) => ({ default: m.VehicleMap })));
+const StopMap = lazy(() => import("@/Maps").then((m) => ({ default: m.StopMap })));
+
+// Pin button + inline map: stops often share a name, the map shows which one is meant
+const ShowOnMap = ({ stop, open, onToggle }) =>
+  stop.lat && stop.lon ? (
+    <button
+      type="button"
+      onClick={onToggle}
+      className={`icon-btn hover:bg-secondary ${open ? "text-foreground" : "text-muted-foreground"}`}
+      aria-label={`${open ? "Dölj" : "Visa"} ${stop.name} på karta`}
+      aria-expanded={open}
+    >
+      <MapPin className="w-4 h-4" />
+    </button>
+  ) : null;
+const StopMapBox = ({ stop }) => (
+  <div className="h-40 rounded overflow-hidden mx-1 mb-1">
+    <Suspense fallback={<MapFallback />}>
+      <StopMap stop={stop} />
+    </Suspense>
+  </div>
+);
 const MapFallback = () => (
   <div className="h-full w-full flex items-center justify-center text-sm text-muted-foreground" role="status">Laddar karta...</div>
 );
@@ -371,6 +480,8 @@ const Home = () => {
   const [activeTab, setActiveTab] = useState("departures");
   const [modeFilter, setModeFilter] = useState("ALL");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [resultMapId, setResultMapId] = useState(null); // search result whose map is open
+  const [boardMapOpen, setBoardMapOpen] = useState(false);
   const searchRef = useDismiss(useCallback(() => setSearchOpen(false), []));
 
   // Trip planner state
@@ -670,7 +781,8 @@ const Home = () => {
               {!search.searching && search.results.length > 0 && (
                 <ul className="border-t border-border p-1" aria-label="Hållplatser">
                   {search.results.map((stop) => (
-                    <li key={stop.id} className="flex items-center">
+                    <li key={stop.id}>
+                     <div className="flex items-center">
                       <button
                         type="button"
                         data-result
@@ -681,6 +793,7 @@ const Home = () => {
                         <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
                         <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
                       </button>
+                      <ShowOnMap stop={stop} open={resultMapId === stop.id} onToggle={() => setResultMapId(resultMapId === stop.id ? null : stop.id)} />
                       <button
                         type="button"
                         onClick={() => (isFavorite(stop.id) ? removeFavorite(stop.id) : addFavorite(stop))}
@@ -690,6 +803,8 @@ const Home = () => {
                       >
                         <Star className="w-4 h-4" fill={isFavorite(stop.id) ? "currentColor" : "none"} />
                       </button>
+                     </div>
+                     {resultMapId === stop.id && <StopMapBox stop={stop} />}
                     </li>
                   ))}
                 </ul>
@@ -795,6 +910,7 @@ const Home = () => {
                     </div>
                     {selectedStop && (
                       <div className="ml-auto flex items-center gap-1">
+                        <ShowOnMap stop={selectedStop} open={boardMapOpen} onToggle={() => setBoardMapOpen((o) => !o)} />
                         <button onClick={refreshBoard} className="icon-btn hover:bg-secondary" title="Uppdatera" aria-label="Uppdatera avgångar">
                           <RefreshCw className={`w-4 h-4 text-muted-foreground ${isRefreshing ? "animate-spin" : ""}`} />
                         </button>
@@ -809,6 +925,8 @@ const Home = () => {
                       </div>
                     )}
                   </div>
+
+                  {selectedStop && boardMapOpen && <StopMapBox stop={selectedStop} />}
 
                   {/* Transport Mode Filter */}
                   {isLoadingDepartures && (
@@ -885,6 +1003,7 @@ const Home = () => {
                         departure={dep}
                         isAlerted={hasAlert(selectedStop.id, dep.line, dep.destination)}
                         onToggleAlert={toggleAlert}
+                        stop={selectedStop}
                       />
                     ))
                   )}
@@ -1070,9 +1189,7 @@ const Home = () => {
                           </div>
                           {/* Map */}
                           <div className="h-64 rounded-lg overflow-hidden">
-                            <Suspense fallback={<MapFallback />}>
-                              <TripMap legs={trip.legs} />
-                            </Suspense>
+                            <TripMapLive legs={trip.legs} />
                           </div>
                         </div>
                       )}

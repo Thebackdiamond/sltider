@@ -180,11 +180,6 @@ main :is(h2, h3) {
     @apply inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded;
 }
 
-/* Darken the light OpenStreetMap tiles */
-.map-tiles {
-    filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
-}
-
 /* Map overlays use theme colors; classes because SVG attributes cannot read CSS variables */
 .location-dot {
     width: 16px;
@@ -201,12 +196,13 @@ main :is(h2, h3) {
 }
 
 .route-leg { stroke-linecap: round; stroke-opacity: 0.95; }
-.route-metro { stroke: hsl(var(--metro)); }
-.route-bus { stroke: hsl(var(--bus)); }
-.route-train { stroke: hsl(var(--train)); }
-.route-tram { stroke: hsl(var(--tram)); }
-.route-ship { stroke: hsl(var(--ship)); }
-.route-walk { stroke: hsl(var(--muted-foreground)); stroke-dasharray: 2 8; }
+/* strong "-fill" shades: the map is light */
+.route-metro { stroke: hsl(var(--metro-fill)); }
+.route-bus { stroke: hsl(var(--bus-fill)); }
+.route-train { stroke: hsl(var(--train-fill)); }
+.route-tram { stroke: hsl(var(--tram-fill)); }
+.route-ship { stroke: hsl(var(--ship-fill)); }
+.route-walk { stroke: hsl(var(--walk)); stroke-dasharray: 2 8; }
 
 .stop-dot {
     stroke: hsl(var(--background));
@@ -214,6 +210,7 @@ main :is(h2, h3) {
     fill: hsl(var(--foreground));
     fill-opacity: 1;
 }
+.stop-dot-mini { stroke-width: 1.5; }
 .stop-dot-start { fill: hsl(var(--background)); stroke: hsl(var(--foreground)); stroke-width: 3; }
 .stop-dot-end { fill: hsl(var(--highlight)); }
 
@@ -241,3 +238,19 @@ main :is(h2, h3) {
     font-size: 10px;
 }
 .leaflet-control-attribution a { color: hsl(var(--muted-foreground)) !important; }
+
+.vehicle-pin {
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: hsl(var(--highlight));
+    color: hsl(var(--background));
+    border: 3px solid hsl(var(--background));
+    box-shadow: 0 0 0 2px hsl(var(--highlight)), 0 2px 8px rgb(0 0 0 / 0.5);
+    font-size: 14px;
+    line-height: 1;
+}
+.vehicle-pin span { display: block; }

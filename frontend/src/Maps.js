@@ -12,10 +12,9 @@ const userIcon = new L.DivIcon({
   className: "",
 });
 
-// Keyless OpenStreetMap tiles, darkened in App.css
+// Standard keyless OpenStreetMap tiles
 const BaseTiles = () => (
   <TileLayer
-    className="map-tiles"
     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
     maxZoom={19}
@@ -26,9 +25,23 @@ const MODE_CLASS = { METRO: "metro", BUS: "bus", TRAIN: "train", TRAM: "tram", S
 // Unknown modes (walking, transfers) are drawn dashed and grey
 const legClass = (mode) => `route-leg route-${MODE_CLASS[mode] || "walk"}`;
 
-export const TripMap = ({ legs }) => {
+// A live vehicle: arrow pointing the way it is heading
+const vehicleIcon = (bearing) =>
+  new L.DivIcon({
+    html: `<div class="vehicle-pin"><span style="transform:rotate(${bearing || 0}deg)">▲</span></div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+    className: "",
+  });
+
+const Vehicle = ({ vehicle }) => (
+  <Marker position={[vehicle.lat, vehicle.lon]} icon={vehicleIcon(vehicle.bearing)} zIndexOffset={1000} title="Fordon" />
+);
+
+export const TripMap = ({ legs, vehicles = [] }) => {
   const drawn = legs.filter((l) => l.origin_lat && l.origin_lon && l.dest_lat && l.dest_lon);
-  const points = drawn.flatMap((l) => [[l.origin_lat, l.origin_lon], [l.dest_lat, l.dest_lon]]);
+  const shape = (l) => l.path || [[l.origin_lat, l.origin_lon], [l.dest_lat, l.dest_lon]];
+  const points = drawn.flatMap(shape);
   const first = drawn[0];
   const last = drawn[drawn.length - 1];
   return (
@@ -41,10 +54,16 @@ export const TripMap = ({ legs }) => {
       {drawn.map((leg, i) => (
         <Fragment key={i}>
           <Polyline
-            positions={[[leg.origin_lat, leg.origin_lon], [leg.dest_lat, leg.dest_lon]]}
+            positions={shape(leg)}
             className={legClass(leg.transport_mode)}
             weight={5}
           />
+          {/* every stop the vehicle passes, name on hover */}
+          {(leg.stops || []).slice(1, -1).map((st, k) => (
+            <CircleMarker key={k} center={[st.lat, st.lon]} radius={3} className="stop-dot stop-dot-mini">
+              <Tooltip direction="top">{st.name}</Tooltip>
+            </CircleMarker>
+          ))}
           {/* a leg starts where the last one ended: one dot per change */}
           {i > 0 && (
             <CircleMarker center={[leg.origin_lat, leg.origin_lon]} radius={5} className="stop-dot">
@@ -53,6 +72,7 @@ export const TripMap = ({ legs }) => {
           )}
         </Fragment>
       ))}
+      {legs.map((leg, i) => vehicles[i] && leg.path && <Vehicle key={`v${i}`} vehicle={vehicles[i]} />)}
       {first && (
         <CircleMarker center={[first.origin_lat, first.origin_lon]} radius={9} className="stop-dot stop-dot-start">
           <Tooltip permanent direction="top">{first.origin}</Tooltip>
@@ -101,6 +121,33 @@ export const NearbyMap = ({ userLocation, stops, onSelectStop }) => {
           </Popup>
         </CircleMarker>
       ))}
+    </MapContainer>
+  );
+};
+
+// One stop on the map: tells apart stops that share a name
+export const StopMap = ({ stop }) => (
+  <MapContainer center={[stop.lat, stop.lon]} zoom={16} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
+    <BaseTiles />
+    <CircleMarker center={[stop.lat, stop.lon]} radius={9} className="stop-dot stop-dot-end">
+      <Tooltip permanent direction="top">{stop.name}</Tooltip>
+    </CircleMarker>
+  </MapContainer>
+);
+
+// A departure's vehicle, with the stop it is heading for
+export const VehicleMap = ({ vehicle, stop }) => {
+  const here = [vehicle.lat, vehicle.lon];
+  const points = stop?.lat && stop?.lon ? [here, [stop.lat, stop.lon]] : [here];
+  return (
+    <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
+      <BaseTiles />
+      {points.length > 1 && (
+        <CircleMarker center={points[1]} radius={9} className="stop-dot stop-dot-end">
+          <Tooltip permanent direction="top">{stop.name}</Tooltip>
+        </CircleMarker>
+      )}
+      <Vehicle vehicle={vehicle} />
     </MapContainer>
   );
 };

@@ -8,15 +8,18 @@ import time
 import unicodedata
 import re
 import asyncio
+import gzip
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
 from datetime import datetime, timezone
 import httpx
 from zoneinfo import ZoneInfo
+from google.transit import gtfs_realtime_pb2
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / '.env.local')  # secrets such as TRAFIKLAB_RT_KEY, never committed
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
@@ -60,6 +63,7 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines print request URLs, which carry the API key
 
 
 # ── Pydantic Models ──────────────────────────────────────────────
@@ -86,12 +90,21 @@ class Departure(BaseModel):
     transport_mode: str
     state: Optional[str] = None
     deviations: Optional[List[str]] = None
+    stop_point_id: Optional[int] = None  # for /vehicle
 
 
 class DeparturesResponse(BaseModel):
     site_id: str
     site_name: str
     departures: List[Departure]
+
+
+class LegStop(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    platform_id: Optional[str] = None  # for /vehicle
+    time: Optional[str] = None  # ISO, when the vehicle is at this stop
 
 
 class TripLeg(BaseModel):
@@ -107,6 +120,8 @@ class TripLeg(BaseModel):
     origin_lon: Optional[float] = None
     dest_lat: Optional[float] = None
     dest_lon: Optional[float] = None
+    path: Optional[List[List[float]]] = None  # the route's real shape, [[lat, lon], ...]
+    stops: Optional[List[LegStop]] = None  # every stop along the leg
 
 
 class Trip(BaseModel):
@@ -145,39 +160,43 @@ CACHE_TTL = 600  # 10 minutes
 _sites_lock = asyncio.Lock()
 
 
-def _sites_fresh():
-    ts = _sites_cache["timestamp"]
-    return _sites_cache["data"] is not None and ts is not None and time.time() - ts < CACHE_TTL
+async def cached(cache, lock, ttl, load):
+    """Return cache["data"] while fresh. Otherwise refresh once under the lock (others reuse the result);
+    if the refresh fails, serve the stale data, or raise 502 when there is none."""
+    def fresh():
+        ts = cache["timestamp"]
+        return cache["data"] is not None and ts is not None and time.time() - ts < ttl
+
+    if fresh():
+        return cache["data"]
+    async with lock:
+        if fresh():
+            return cache["data"]
+        try:
+            data = await load()
+        except Exception as exc:
+            if cache["data"] is not None:
+                logger.warning(f"Refresh failed, using stale cache: {exc}")
+                return cache["data"]
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(status_code=502, detail="Failed to fetch data")
+        cache.update(data=data, timestamp=time.time())
+        return data
+
+
+async def _load_sites():
+    async with get_http_client() as http:
+        response = await http.get(f"{SL_TRANSPORT_BASE}/sites", params={"expand": "true"})
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="Failed to fetch stops")
+    data = response.json()
+    return data if isinstance(data, list) else data.get("sites", [])
 
 
 async def get_cached_sites():
     """Get full sites list with caching for instant local search"""
-    if _sites_fresh():
-        return _sites_cache["data"]
-
-    async with _sites_lock:  # one refresh at a time; others reuse its result
-        if _sites_fresh():
-            return _sites_cache["data"]
-        try:
-            async with get_http_client() as http:
-                response = await http.get(
-                    f"{SL_TRANSPORT_BASE}/sites", params={"expand": "true"}
-                )
-            if response.status_code != 200:
-                raise HTTPException(status_code=502, detail="Failed to fetch stops")
-            data = response.json()
-        except (httpx.HTTPError, ValueError, HTTPException) as exc:
-            if _sites_cache["data"] is not None:  # SL is down: serve the old list
-                logger.warning(f"Sites refresh failed, using stale cache: {exc}")
-                return _sites_cache["data"]
-            if isinstance(exc, HTTPException):
-                raise
-            raise HTTPException(status_code=502, detail="Failed to fetch stops")
-
-        sites = data if isinstance(data, list) else data.get("sites", [])
-        _sites_cache["data"] = sites
-        _sites_cache["timestamp"] = time.time()
-        return sites
+    return await cached(_sites_cache, _sites_lock, CACHE_TTL, _load_sites)
 
 
 # ── Smart search helpers ─────────────────────────────────────────
@@ -505,6 +524,7 @@ async def get_departures(
                         expected=expected,
                         transport_mode=transport_mode,
                         state=dep.get("state"),
+                        stop_point_id=(dep.get("stop_point") or {}).get("id"),
                         deviations=[d.get("message", "") for d in dep.get("deviations", [])]
                         if dep.get("deviations")
                         else None,
@@ -654,6 +674,19 @@ async def plan_trip(
                     else:
                         mode = "OTHER"
 
+                    path = [c for c in leg.get("coords") or [] if len(c) == 2]
+                    stops = [
+                        LegStop(
+                            name=(st.get("parent") or {}).get("disassembledName") or st.get("name", "?"),
+                            lat=st["coord"][0],
+                            lon=st["coord"][1],
+                            platform_id=st.get("id"),
+                            time=st.get("departureTimeEstimated") or st.get("departureTimePlanned")
+                            or st.get("arrivalTimeEstimated") or st.get("arrivalTimePlanned"),
+                        )
+                        for st in leg.get("stopSequence") or []
+                        if len(st.get("coord") or []) == 2
+                    ]
                     origin_lat, origin_lon = point_coords(origin_data)
                     dest_lat, dest_lon = point_coords(dest_data)
                     legs.append(
@@ -669,6 +702,8 @@ async def plan_trip(
                             origin_lon=origin_lon,
                             dest_lat=dest_lat,
                             dest_lon=dest_lon,
+                            path=path or None,
+                            stops=stops or None,
                         )
                     )
 
@@ -778,6 +813,105 @@ async def nearby_stops(
     except Exception as exc:
         logger.error(f"Nearby search error: {exc}")
         raise HTTPException(status_code=502, detail="Failed to find nearby stops")
+
+
+# ── Live vehicles (Trafiklab GTFS Regional Realtime) ─────────────
+
+RT_BASE = "https://opendata.samtrafiken.se/gtfs-rt/sl"
+RT_TTL = 15  # seconds; one fetch is shared by every request
+_realtime_cache = {"data": None, "timestamp": None}
+_realtime_lock = asyncio.Lock()
+_gids_cache = {"data": None, "timestamp": None}
+_gids_lock = asyncio.Lock()
+
+
+async def _load_gids():
+    """SL stop point id and journey-planner platform id -> the GTFS stop id the feeds use."""
+    async with get_http_client() as http:
+        response = await http.get(f"{SL_TRANSPORT_BASE}/stop-points")
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="Failed to fetch stop points")
+    points = response.json()
+    return {
+        "point": {p["id"]: str(p["gid"]) for p in points if p.get("gid")},
+        "platform": {str(p["pattern_point_gid"]): str(p["gid"]) for p in points if p.get("gid") and p.get("pattern_point_gid")},
+    }
+
+
+def _parse_feed(content: bytes):
+    if content[:2] == b"\x1f\x8b":  # some responses arrive gzipped even after httpx decoding
+        content = gzip.decompress(content)
+    feed = gtfs_realtime_pb2.FeedMessage()
+    feed.ParseFromString(content)
+    return feed
+
+
+async def _load_realtime():
+    async with get_http_client() as http:
+        responses = await asyncio.gather(
+            *(http.get(f"{RT_BASE}/{name}.pb", params={"key": os.environ["TRAFIKLAB_RT_KEY"]})
+              for name in ("TripUpdates", "VehiclePositions"))
+        )
+    if any(r.status_code != 200 for r in responses):
+        raise HTTPException(status_code=502, detail="Realtime feed error")
+    updates, vehicles = (_parse_feed(r.content) for r in responses)
+    stops = {}  # GTFS stop id -> [(unix time, trip id)]
+    for e in updates.entity:
+        for u in e.trip_update.stop_time_update:
+            for ts in {u.arrival.time, u.departure.time} - {0}:
+                stops.setdefault(u.stop_id, []).append((ts, e.trip_update.trip.trip_id))
+    positions = {
+        e.vehicle.trip.trip_id: {
+            "lat": e.vehicle.position.latitude,
+            "lon": e.vehicle.position.longitude,
+            "bearing": e.vehicle.position.bearing,
+            "timestamp": e.vehicle.timestamp,
+        }
+        for e in vehicles.entity
+        if e.vehicle.HasField("position")
+    }
+    return {"stops": stops, "positions": positions}
+
+
+def match_trip(stops, stop_gid, when, window=60, margin=15):
+    """The trip expected at this stop closest to `when` (unix seconds).
+    The feeds carry no line number, so two trips less than `margin` seconds apart are too close to call: None."""
+    best = {}
+    for ts, trip in stops.get(stop_gid, []):
+        d = abs(ts - when)
+        if d <= window and d < best.get(trip, window + 1):
+            best[trip] = d
+    ranked = sorted(best.items(), key=lambda kv: kv[1])
+    if not ranked or (len(ranked) > 1 and ranked[1][1] - ranked[0][1] < margin):
+        return None
+    return ranked[0][0]
+
+
+@api_router.get("/vehicle")
+async def vehicle_position(
+    at: List[str] = Query(..., max_length=12, description="Time at each stop, ISO 8601 (same order as the ids)"),
+    stop_point_id: List[int] = Query([], description="SL stop point ids (departure board)"),
+    platform_id: List[str] = Query([], description="Journey planner platform ids (trips)"),
+):
+    """Live position of the vehicle expected at these stops at these times (first stop that matches wins), or {"vehicle": null}."""
+    ids = stop_point_id or platform_id
+    if bool(stop_point_id) == bool(platform_id) or len(ids) != len(at):
+        raise HTTPException(status_code=422, detail="Give one id per time, stop_point_id or platform_id")
+    if not os.environ.get("TRAFIKLAB_RT_KEY"):
+        return {"vehicle": None, "configured": False}
+    try:
+        whens = [to_stockholm(t).timestamp() for t in at]
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Bad time")
+    gids = (await cached(_gids_cache, _gids_lock, 86400, _load_gids))["point" if stop_point_id else "platform"]
+    realtime = await cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime)
+    for ident, when in zip(ids, whens):
+        trip = match_trip(realtime["stops"], gids.get(ident), when)
+        vehicle = realtime["positions"].get(trip) if trip else None
+        # a vehicle that stopped reporting is not "live"
+        if vehicle and time.time() - vehicle["timestamp"] <= 180:
+            return {"vehicle": vehicle, "configured": True}
+    return {"vehicle": None, "configured": True}
 
 
 # ── App setup ────────────────────────────────────────────────────

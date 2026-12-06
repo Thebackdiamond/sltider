@@ -27,17 +27,18 @@ yarn test --watchAll=false path/to/x.test.js   # single file
 
 Frontend tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has `backend/test_server.py` (pytest, not in requirements.txt). There is no lint script, and ESLint is disabled in `craco.config.js`.
 
-Env vars: `frontend/.env` sets `REACT_APP_BACKEND_URL` (the frontend appends `/api`) and `ENABLE_HEALTH_CHECK` (loads the webpack plugins in `frontend/plugins/health-check/`). `backend/.env` sets `CORS_ORIGINS` (comma-separated).
+Env vars: `frontend/.env` sets `REACT_APP_BACKEND_URL` (the frontend appends `/api`) and `ENABLE_HEALTH_CHECK` (loads the webpack plugins in `frontend/plugins/health-check/`). `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY`; on Vercel set it as an environment variable.
 
 ## Architecture
 
 ### Backend (`backend/server.py`, single file)
 
-All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `lines`, `nearby`.
+All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `lines`, `nearby`, `vehicle`.
 
 - The full SL sites list is cached in memory for 10 minutes (`get_cached_sites`), pre-warmed at startup, and used by both search and nearby (haversine distance).
 - Stop search merges three sources: the hand-curated `STATION_DATA` synonym/weight table (scores 2000+, so it outranks everything), `score_match` over the cached sites (with å/ä/ö normalization), and the SL v2 `stop-finder`, which adds locality and `global_id` but is only waited on briefly so a slow response does not block local results.
 - A stop has two identifiers: the short site `id` (used for departures) and `global_id` (preferred for trip planning). v2 results are merged into local ones by deriving the short id from `stopId` (strip the `18` prefix and leading zeros).
+- `/vehicle` gives the live position of a departure's vehicle from the Trafiklab GTFS Regional Realtime feeds (the only keyed API; `TRAFIKLAB_RT_KEY`). The feeds have no line number, so a vehicle is found by matching the stop (via `/v1/stop-points` gids) and the expected time against TripUpdates, then looking the trip up in VehiclePositions. Two trips within 15 s of each other are treated as no match, and positions older than 3 minutes are dropped. Feeds are cached for 15 s and need gzip. Without the key the endpoint returns `configured: false` and the UI says live positions are off.
 - `/trips` returns 502 when the journey planner responds with a non-200 status. Transport modes are inferred from Swedish product names. Times are returned as `HH:MM` in `Europe/Stockholm`.
 
 ### Frontend (`frontend/src/`)
