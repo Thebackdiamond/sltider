@@ -25,12 +25,28 @@
         --ring: 0 0% 100%;
         --radius: 0.25rem;
         
-        /* Transit mode colors */
-        --bus: 0 79% 60%;
-        --metro: 211 100% 50%;
-        --train: 142 71% 45%;
-        --tram: 45 100% 50%;
-        --ship: 199 89% 48%;
+        /* Status */
+        --danger: 0 91% 71%;
+        --highlight: 48 96% 53%;
+        --location: 217 91% 60%;
+
+        /* Transit modes: text/icon shade and a stronger fill shade for badges */
+        --bus: 0 91% 71%;
+        --bus-fill: 0 84% 60%;
+        --metro: 213 94% 68%;
+        --metro-fill: 217 91% 60%;
+        --train: 329 86% 70%;
+        --train-fill: 330 81% 60%;
+        --tram: 48 96% 53%;
+        --tram-fill: 45 93% 47%;
+        --ship: 188 86% 53%;
+        --ship-fill: 189 94% 43%;
+        /* Stockholm metro lines: green 17-19, red 13-14, blue 10-11 */
+        --metro-green: 142 69% 58%;
+        --metro-green-fill: 142 71% 45%;
+        --metro-red: 0 91% 71%;
+        --metro-red-fill: 0 84% 60%;
+        --walk: 0 0% 45%;
     }
 }
 
@@ -40,7 +56,7 @@
     }
     
     body {
-        @apply bg-[#0A0A0A] text-white antialiased;
+        @apply bg-background text-foreground antialiased;
         font-family: 'IBM Plex Sans', sans-serif;
     }
     
@@ -60,16 +76,16 @@
 }
 
 ::-webkit-scrollbar-track {
-    background: #141414;
+    background: hsl(var(--card));
 }
 
 ::-webkit-scrollbar-thumb {
-    background: #262626;
+    background: hsl(var(--border));
     border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: #404040;
+    background: hsl(var(--foreground) / 0.25);
 }
 
 /* Pulse animation for live indicator */
@@ -80,31 +96,6 @@
     50% {
         opacity: 0.5;
     }
-}
-
-.animate-pulse-live {
-    animation: pulse-live 2s ease-in-out infinite;
-}
-
-/* Transport mode badge colors */
-.badge-bus {
-    @apply bg-red-500/20 text-red-400 border-red-500/30;
-}
-
-.badge-metro {
-    @apply bg-blue-500/20 text-blue-400 border-blue-500/30;
-}
-
-.badge-train {
-    @apply bg-green-500/20 text-green-400 border-green-500/30;
-}
-
-.badge-tram {
-    @apply bg-yellow-500/20 text-yellow-400 border-yellow-500/30;
-}
-
-.badge-ship, .badge-ferry {
-    @apply bg-cyan-500/20 text-cyan-400 border-cyan-500/30;
 }
 
 /* Debug wrapper compatibility */

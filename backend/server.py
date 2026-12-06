@@ -533,6 +533,12 @@ def calculate_display_time(time_str: Optional[str]) -> str:
         return time_str
 
 
+def point_coords(point):
+    """SL journey points carry their position as coord: [lat, lon]."""
+    coord = point.get("coord") or []
+    return (coord[0], coord[1]) if len(coord) == 2 else (None, None)
+
+
 @api_router.get("/trips", response_model=TripPlanResponse)
 async def plan_trip(
     origin_id: str = Query(..., description="Origin stop global ID"),
@@ -632,6 +638,8 @@ async def plan_trip(
                     else:
                         mode = "OTHER"
 
+                    origin_lat, origin_lon = point_coords(origin_data)
+                    dest_lat, dest_lon = point_coords(dest_data)
                     legs.append(
                         TripLeg(
                             origin=origin_name,
@@ -641,10 +649,10 @@ async def plan_trip(
                             duration_minutes=leg.get("duration", 0) // 60,
                             transport_mode=mode,
                             line=line_name,
-                            origin_lat=origin_data.get("lat"),
-                            origin_lon=origin_data.get("lon"),
-                            dest_lat=dest_data.get("lat"),
-                            dest_lon=dest_data.get("lon"),
+                            origin_lat=origin_lat,
+                            origin_lon=origin_lon,
+                            dest_lat=dest_lat,
+                            dest_lon=dest_lon,
                         )
                     )
 

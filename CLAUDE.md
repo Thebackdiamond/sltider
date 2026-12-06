@@ -42,11 +42,11 @@ All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `l
 
 ### Frontend (`frontend/src/`)
 
-- Nearly the whole app is in `App.js`: small components, the `useStopSearch` / `useFavorites` / `useRecentSearches` / `useNotifications` hooks, and one `Home` component holding all state for the three tabs (departures, planner, nearby map/list using react-leaflet).
+- Nearly the whole app is in `App.js`: small components, the `useStopSearch` / `useFavorites` / `useRecentSearches` / `useNotifications` hooks, and one `Home` component holding all state for the three tabs (departures, planner, nearby map/list). The Leaflet maps live in `Maps.js` and load on demand (`React.lazy`), keeping Leaflet out of the first load; the CSS for them stays in `App.js` because the craco config loads CSS chunks without a runtime. There is no router: the app is one page. The departure board stops polling while the tab is hidden.
 - The departure board is loaded by a single effect in `Home` (stop change, manual refresh, 15-second poll). `useNotifications` polls watched stops separately.
 - Alert rules live in `lib/departures.js`. They compare `display_time` strings (`"Nu"`, `"1 min"` ... `"3 min"`), so changing the backend or SL display format affects alerts. Cancellation is detected from `state` or an "Inställd" deviation.
 - Map tiles are keyless OpenStreetMap tiles, darkened with `.map-tiles` in `App.css`.
-- Use the color tokens (`bg-card`, `bg-secondary`, `border-border`) rather than hex values, and `.icon-btn` for icon-only buttons.
+- Use the color tokens, not palette classes or hex: `text-foreground`, `text-muted-foreground`, `bg-primary` / `text-primary-foreground` (the inverted white button), `text-danger`, `text-highlight`, and `text-transit-*` / `*-fill` for transport modes. They are CSS variables in `index.css`, wired in `tailwind.config.js`. Map overlays use classes in `App.css` (`.location-dot`, `.route-leg`) because SVG attributes cannot read CSS variables. Use `.icon-btn` for icon-only buttons.
 - `@/` aliases `src/` (`craco.config.js`, `jsconfig.json`). `components/ui/` holds only the shadcn/ui components in use (button, input, sonner, tabs); add others with the shadcn CLI (`components.json`) when needed, and update both lockfiles. Styling is Tailwind with a dark theme; custom classes such as `line-badge-*` are in `App.css` / `index.css`.
 
 ## Deployment

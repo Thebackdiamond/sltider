@@ -42,7 +42,7 @@ let webpackConfig = {
               vendor: {
                 test: /[\\/]node_modules[\\/]/,
                 name: 'vendors',
-                chunks: 'all',
+                chunks: 'initial', // lazy chunks (the maps) keep their own dependencies
                 priority: 10,
               },
               common: {

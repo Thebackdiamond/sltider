@@ -4,7 +4,7 @@
 .glass-header {
     @apply relative z-50 backdrop-blur-2xl border-b;
     background: hsl(var(--background) / 0.85);
-    border-color: rgba(255, 255, 255, 0.1);
+    border-color: hsl(var(--foreground) / 0.1);
 }
 
 @media (min-height: 40em) {
@@ -95,7 +95,7 @@ main :is(h2, h3) {
 
 /* Live pulse indicator */
 .live-pulse {
-    @apply w-2 h-2 rounded-full bg-red-500;
+    @apply w-2 h-2 rounded-full bg-destructive;
     animation: pulse-live 1s ease-in-out 2;
 }
 
@@ -112,7 +112,7 @@ main :is(h2, h3) {
 
 /* Small label style */
 .small-label {
-    @apply text-xs font-bold uppercase tracking-widest break-words text-neutral-400;
+    @apply text-xs font-bold uppercase tracking-widest break-words text-muted-foreground;
 }
 
 /* Transit mode line badges */
@@ -121,27 +121,39 @@ main :is(h2, h3) {
 }
 
 .line-badge-bus {
-    @apply bg-red-500/20 text-red-400 border-red-500/40;
+    @apply bg-transit-bus-fill/20 text-transit-bus border-transit-bus-fill/40;
 }
 
 .line-badge-metro {
-    @apply bg-blue-500/20 text-blue-400 border-blue-500/40;
+    @apply bg-transit-metro-fill/20 text-transit-metro border-transit-metro-fill/40;
+}
+
+.line-badge-metro-green {
+    @apply bg-transit-metro-green-fill/20 text-transit-metro-green border-transit-metro-green-fill/40;
+}
+
+.line-badge-metro-red {
+    @apply bg-transit-metro-red-fill/20 text-transit-metro-red border-transit-metro-red-fill/40;
+}
+
+.line-badge-metro-blue {
+    @apply bg-transit-metro-fill/20 text-transit-metro border-transit-metro-fill/40;
 }
 
 .line-badge-train {
-    @apply bg-green-500/20 text-green-400 border-green-500/40;
+    @apply bg-transit-train-fill/20 text-transit-train border-transit-train-fill/40;
 }
 
 .line-badge-tram {
-    @apply bg-yellow-500/20 text-yellow-400 border-yellow-500/40;
+    @apply bg-transit-tram-fill/20 text-transit-tram border-transit-tram-fill/40;
 }
 
 .line-badge-ship, .line-badge-ferry {
-    @apply bg-cyan-500/20 text-cyan-400 border-cyan-500/40;
+    @apply bg-transit-ship-fill/20 text-transit-ship border-transit-ship-fill/40;
 }
 
 .line-badge-walk {
-    @apply bg-neutral-500/20 text-neutral-400 border-neutral-500/40;
+    @apply bg-transit-walk/20 text-muted-foreground border-transit-walk/40;
 }
 
 /* Favorite button */
@@ -154,7 +166,7 @@ main :is(h2, h3) {
 }
 
 .favorite-btn.active {
-    @apply text-yellow-400;
+    @apply text-highlight;
 }
 
 /* Skeleton loading */
@@ -171,4 +183,27 @@ main :is(h2, h3) {
 /* Darken the light OpenStreetMap tiles */
 .map-tiles {
     filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9);
+}
+
+/* Map overlays use theme colors; classes because SVG attributes cannot read CSS variables */
+.location-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: hsl(var(--location));
+    border: 3px solid hsl(var(--foreground));
+    box-shadow: 0 0 8px hsl(var(--location) / 0.6);
+}
+
+.location-ring {
+    stroke: hsl(var(--location));
+    fill: hsl(var(--location));
+}
+
+.route-leg {
+    stroke: hsl(var(--foreground));
+}
+
+.route-leg-walk {
+    stroke: hsl(var(--walk));
 }
