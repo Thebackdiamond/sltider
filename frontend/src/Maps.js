@@ -135,19 +135,27 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
-// A departure's vehicle, with the stop it is heading for
-export const VehicleMap = ({ vehicle, stop }) => {
-  const here = [vehicle.lat, vehicle.lon];
-  const points = stop?.lat && stop?.lon ? [here, [stop.lat, stop.lon]] : [here];
+// A departure's vehicle, the stops it has left (straight lines between them: no shape data) and the board's own stop
+export const VehicleMap = ({ vehicle, route, mode, stop }) => {
+  const here = vehicle && [vehicle.lat, vehicle.lon];
+  const line = route ? route.map((p) => [p.lat, p.lon]) : [];
+  const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
+  const points = [here, ...line, mine].filter(Boolean);
   return (
     <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
       <BaseTiles />
-      {points.length > 1 && (
-        <CircleMarker center={points[1]} radius={9} className="stop-dot stop-dot-end">
+      {line.length > 1 && <Polyline positions={line} className={legClass(mode)} weight={5} />}
+      {(route || []).map((p, k) => (
+        <CircleMarker key={k} center={[p.lat, p.lon]} radius={3} className="stop-dot stop-dot-mini">
+          <Tooltip direction="top">{p.name}</Tooltip>
+        </CircleMarker>
+      ))}
+      {mine && (
+        <CircleMarker center={mine} radius={9} className="stop-dot stop-dot-end">
           <Tooltip permanent direction="top">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      <Vehicle vehicle={vehicle} />
+      {vehicle && <Vehicle vehicle={vehicle} />}
     </MapContainer>
   );
 };

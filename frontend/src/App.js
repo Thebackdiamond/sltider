@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
+import { Component, useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import "@/App.css";
 import axios from "axios";
 import { Toaster } from "@/components/ui/sonner";
@@ -32,10 +32,13 @@ import {
   Map as MapIcon,
   List,
   ChevronDown,
+  Sun,
+  Moon,
 } from "lucide-react";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
+axios.defaults.timeout = 20000;
 
 const TRANSPORT_MODES = [
   { key: "ALL", label: "Alla", icon: null },
@@ -63,19 +66,35 @@ const LineBadge = ({ line, mode }) => {
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
 const useVehicles = (requests) => {
   const key = JSON.stringify(requests);
-  const [state, setState] = useState({ key: "", vehicles: [], configured: true });
+  const [state, setState] = useState({ key: "", vehicles: [], routes: [], configured: true, failed: false });
   useEffect(() => {
     const reqs = JSON.parse(key);
     let stale = false;
+    let timer;
     const load = async () => {
-      if (document.hidden) return;
-      const res = await Promise.all(reqs.map((params) =>
-        params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data).catch(() => null) : null));
-      if (!stale) setState({ key, vehicles: res.map((r) => r?.vehicle || null), configured: res.every((r) => r?.configured !== false) });
+      if (!document.hidden) {
+        const res = await Promise.all(reqs.map((params) =>
+          params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data).catch(() => null) : null));
+        if (stale) return;
+        const asked = res.filter((_, i) => reqs[i]);
+        if (asked.length && asked.every((r) => !r)) {
+          // the backend did not answer: keep what we showed, and say so
+          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], configured: true }), failed: true }));
+        } else {
+          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null),
+            configured: res.every((r) => r?.configured !== false), failed: false });
+        }
+        // the backend says how soon to ask again: slower while the vehicle is far off
+        const polls = reqs.map((p, i) => p && (res[i]?.poll || 15)).filter(Boolean);
+        timer = setTimeout(load, (polls.length ? Math.min(...polls) : 15) * 1000);
+        return;
+      }
+      timer = setTimeout(load, 15000);
     };
+    const onVisible = () => { if (!document.hidden) { clearTimeout(timer); load(); } };
+    document.addEventListener("visibilitychange", onVisible);
     load();
-    const timer = setInterval(load, 15000);
-    return () => { stale = true; clearInterval(timer); };
+    return () => { stale = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [key]);
   return { ...state, loaded: state.key === key };
 };
@@ -84,21 +103,34 @@ const VehicleNote = ({ children }) => <p className="text-xs text-muted-foregroun
 
 // Where the vehicle of one departure is right now
 const VehicleBox = ({ departure, stop }) => {
-  const { vehicles, loaded, configured } = useVehicles([
+  const { vehicles, routes, loaded, configured, failed } = useVehicles([
     { at: [departure.expected || departure.scheduled], stop_point_id: [departure.stop_point_id] },
   ]);
   const vehicle = vehicles[0];
+  const route = routes[0]?.length > 1 ? routes[0] : null;
   if (!loaded) return <VehicleNote>Letar efter fordonet...</VehicleNote>;
   if (!configured) return <VehicleNote>Livepositioner är inte aktiverade.</VehicleNote>;
-  if (!vehicle) return <VehicleNote>Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.</VehicleNote>;
+  if (!vehicle && !route && failed) return <VehicleNote>Kunde inte hämta fordonets position. Försöker igen.</VehicleNote>;
+  if (!vehicle && !route) return <VehicleNote>Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.</VehicleNote>;
   return (
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
-        <Suspense fallback={<MapFallback />}>
-          <VehicleMap vehicle={vehicle} stop={stop} />
-        </Suspense>
+        <MapBox label={`Karta över linje ${departure.line} mot ${departure.destination}`}>
+          <VehicleMap vehicle={vehicle} route={route} mode={departure.transport_mode} stop={stop} />
+        </MapBox>
       </div>
-      <VehicleNote>Gul pil: fordonet just nu. Uppdateras var 15:e sekund.</VehicleNote>
+      {route && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="min-h-11 flex items-center cursor-pointer">Visa hållplatser ({route.length})</summary>
+          <ol className="list-decimal pl-6 pb-2 space-y-0.5">
+            {route.map((p, k) => <li key={k}>{p.name}</li>)}
+          </ol>
+        </details>
+      )}
+      <VehicleNote>
+        {vehicle ? "Gul pil: fordonet just nu. " : "Fordonets position hittades inte. "}
+        {route && "Linjen visar återstående hållplatser. "}Uppdateras var 15:e sekund.
+      </VehicleNote>
     </div>
   );
 };
@@ -116,9 +148,9 @@ const TripMapLive = ({ legs }) => {
   const live = vehicles.filter(Boolean).length;
   return (
     <>
-      <Suspense fallback={<MapFallback />}>
+      <MapBox label="Karta över resan">
         <TripMap legs={legs} vehicles={vehicles} />
-      </Suspense>
+      </MapBox>
       {live > 0 && <span className="sr-only" role="status">{live} fordon visas live på kartan</span>}
     </>
   );
@@ -358,13 +390,39 @@ const ShowOnMap = ({ stop, open, onToggle }) =>
   ) : null;
 const StopMapBox = ({ stop }) => (
   <div className="h-40 rounded overflow-hidden mx-1 mb-1">
-    <Suspense fallback={<MapFallback />}>
+    <MapBox label={`Karta över ${stop.name}`}>
       <StopMap stop={stop} />
-    </Suspense>
+    </MapBox>
   </div>
 );
 const MapFallback = () => (
   <div className="h-full w-full flex items-center justify-center text-sm text-muted-foreground" role="status">Laddar karta...</div>
+);
+
+// A map chunk that fails to load (offline, new deploy) would unmount the whole app without this
+class MapErrorBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="h-full w-full flex flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground" role="alert">
+        Kartan kunde inte laddas.
+        <button type="button" onClick={() => window.location.reload()} className="min-h-11 px-4 rounded border border-border text-foreground hover:bg-secondary">
+          Ladda om sidan
+        </button>
+      </div>
+    );
+  }
+}
+
+// Every map: named for screen readers, a load failure stays inside its box
+const MapBox = ({ label, children }) => (
+  <div className="h-full w-full" role="region" aria-label={label}>
+    <MapErrorBoundary>
+      <Suspense fallback={<MapFallback />}>{children}</Suspense>
+    </MapErrorBoundary>
+  </div>
 );
 
 // Debounced, abortable stop search; stops the user picked before (`recents`, newest first) come first
@@ -471,6 +529,18 @@ const useNotifications = () => {
 
 // ── Main Component ──────────────────────────────────────────
 
+function useTheme() {
+  const [light, setLight] = useState(() => document.documentElement.classList.contains("light"));
+  const toggle = () => {
+    const next = !light;
+    document.documentElement.classList.toggle("light", next);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next ? "#fafafa" : "#0a0a0a");
+    try { localStorage.setItem("sl-theme", next ? "light" : "dark"); } catch { /* private mode */ }
+    setLight(next);
+  };
+  return [light, toggle];
+}
+
 const Home = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStop, setSelectedStop] = useState(null);
@@ -508,6 +578,7 @@ const Home = () => {
   const [userLocation, setUserLocation] = useState(null);
   const [nearbyView, setNearbyView] = useState("map"); // "map" or "list"
 
+  const [light, toggleTheme] = useTheme();
   const { recents, addRecent, clearRecents } = useRecentSearches();
   const search = useStopSearch(searchQuery, recents);
   const fromSearch = useStopSearch(tripFrom ? "" : tripFromQuery, recents);
@@ -722,19 +793,29 @@ const Home = () => {
                 SL Sök
               </h1>
             </div>
-            {(updatedAt || boardError) && (
-              <div className="flex items-center gap-2 ml-auto" role="status">
-                {/* keyed so the dot pulses once per successful update */}
-                <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-muted-foreground" : "live-pulse"} />
-                <span className="small-label">{boardError ? "Ingen kontakt" : "Live"}</span>
-              </div>
-            )}
+            <div className="ml-auto flex items-center gap-4">
+              {(updatedAt || boardError) && (
+                <div className="flex items-center gap-2" role="status">
+                  {/* keyed so the dot pulses once per successful update */}
+                  <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-muted-foreground" : "live-pulse"} />
+                  <span className="small-label">{boardError ? "Ingen kontakt" : "Live"}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={light ? "Byt till mörkt läge" : "Byt till ljust läge"}
+                className="icon-btn text-muted-foreground hover:text-foreground"
+              >
+                {light ? <Moon className="h-5 w-5" aria-hidden="true" /> : <Sun className="h-5 w-5" aria-hidden="true" />}
+              </button>
+            </div>
           </div>
 
           {/* Main Search */}
           <div
             ref={searchRef}
-            className="header-search bg-card border border-border rounded-lg"
+            className="header-search relative bg-card border border-border rounded-lg"
             onKeyDown={(e) => {
               arrowKeys(e);
               if (e.key === "Escape") {
@@ -765,7 +846,7 @@ const Home = () => {
               />
             </div>
             <SearchStatus query={searchOpen ? searchQuery : ""} search={search} />
-            <div className={searchOpen ? "header-results max-h-[300px] overflow-y-auto" : "hidden"}>
+            <div className={searchOpen ? "header-results absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg shadow-lg max-h-[min(300px,60vh)] overflow-y-auto" : "hidden"}>
               {search.searching && (
                 <div className="flex items-center justify-center gap-2 py-4 text-sm">
                   <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1252,13 +1333,13 @@ const Home = () => {
               {/* Map View */}
               {nearbyStops.length > 0 && nearbyView === "map" && userLocation && (
                 <div className="rounded-lg overflow-hidden border border-border mb-4" style={{ height: "400px" }} data-testid="nearby-map">
-                  <Suspense fallback={<MapFallback />}>
+                  <MapBox label="Karta över hållplatser i närheten">
                     <NearbyMap
                       userLocation={userLocation}
                       stops={nearbyStops}
                       onSelectStop={(stop) => handleSelectStop({ ...stop, global_id: null })}
                     />
-                  </Suspense>
+                  </MapBox>
                 </div>
               )}
 
@@ -1321,7 +1402,7 @@ const Home = () => {
         </Tabs>
       </main>
 
-      <Toaster position="bottom-right" theme="dark" />
+      <Toaster position="bottom-right" theme={light ? "light" : "dark"} />
     </div>
   );
 };

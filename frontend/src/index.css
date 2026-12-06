@@ -4,6 +4,7 @@
 
 @layer base {
     :root {
+        color-scheme: dark; /* native controls, scrollbars */
         --background: 0 0% 4%;
         --foreground: 0 0% 100%;
         --card: 0 0% 8%;
@@ -51,6 +52,43 @@
 }
 
 @layer base {
+    :root.light {
+        color-scheme: light;
+        --background: 0 0% 98%;
+        --foreground: 0 0% 6%;
+        --card: 0 0% 100%;
+        --card-foreground: 0 0% 6%;
+        --popover: 0 0% 100%;
+        --popover-foreground: 0 0% 6%;
+        --primary: 0 0% 8%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 0 0% 95%;
+        --secondary-foreground: 0 0% 6%;
+        --muted: 0 0% 92%;
+        --muted-foreground: 0 0% 38%;
+        --accent: 0 0% 92%;
+        --accent-foreground: 0 0% 6%;
+        --border: 0 0% 87%;
+        --input: 0 0% 87%;
+        --ring: 0 0% 8%;
+
+        --danger: 0 72% 45%;
+        --highlight: 38 92% 32%;
+        --location: 217 91% 50%;
+
+        /* darker text shades for contrast on white */
+        --bus: 0 72% 42%;
+        --metro: 217 80% 45%;
+        --train: 330 70% 42%;
+        --tram: 35 90% 31%;
+        --ship: 189 90% 27%;
+        --metro-green: 142 70% 27%;
+        --metro-red: 0 72% 42%;
+        --walk: 0 0% 55%;
+    }
+}
+
+@layer base {
     * {
         @apply border-border;
     }
@@ -60,6 +98,16 @@
         font-family: 'IBM Plex Sans', sans-serif;
     }
     
+    /* one focus ring for every control; the shadcn components bring their own */
+    :focus-visible {
+        outline: 2px solid hsl(var(--ring));
+        outline-offset: 2px;
+    }
+
+    ::selection {
+        background: hsl(var(--foreground) / 0.2);
+    }
+
     h1, h2, h3, h4, h5, h6 {
         font-family: 'Chivo', sans-serif;
     }
