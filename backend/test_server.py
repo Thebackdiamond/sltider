@@ -1,4 +1,5 @@
 import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 
 import server
@@ -69,3 +70,73 @@ def test_match_trip():
     assert server.match_trip(stops, "S", 2000) is None  # nothing near
     assert server.match_trip(stops, "X", 1000) is None  # unknown stop
     assert server.match_trip({"S": [(1000, "a"), (1010, "b")]}, "S", 1005) is None  # too close to call
+
+
+def test_trip_route_skips_unknown_stops():
+    places = {"A": {"name": "A", "lat": 1, "lon": 2}, "C": {"name": "C", "lat": 3, "lon": 4}}
+    realtime = {"routes": {"t": ["A", "B", "C"]}}
+    assert [p["name"] for p in server.trip_route(realtime, places, "t")] == ["A", "C"]
+    assert server.trip_route(realtime, places, "other") == []
+
+
+def test_poll_interval_slows_down_with_distance():
+    assert server.poll_interval([1050, 5000], 1000) == 15  # next one is under 2 min away
+    assert server.poll_interval([1300], 1000) == 30
+    assert server.poll_interval([2000], 1000) == 60
+    assert server.poll_interval([9000], 1000) == 120
+    assert server.poll_interval([900], 1000) == 15  # already past: the vehicle is on its way
+
+
+def test_departures_are_cached_per_stop(monkeypatch):
+    calls = []
+
+    async def fake_fetch(site_id, forecast):
+        calls.append(site_id)
+        return server.DeparturesResponse(site_id=site_id, site_name="X", departures=[])
+
+    monkeypatch.setattr(server, "_fetch_departures", fake_fetch)
+    server._dep_cache.clear()
+
+    async def run():
+        await asyncio.gather(*(server.get_departures("1", 60) for _ in range(5)))  # at the same time
+        await server.get_departures("1", 60)  # right after
+        await server.get_departures("2", 60)  # another stop
+
+    asyncio.run(run())
+    assert calls == ["1", "2"]
+
+
+def test_search_does_not_wait_for_a_cold_stop_list(monkeypatch):
+    async def slow_sites():
+        await asyncio.sleep(5)
+        return []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"locations": [{"id": "g1", "name": "Slussen", "disassembledName": "Slussen",
+                                   "properties": {"stopId": "180009192"}, "coord": [59.3, 18.0], "matchQuality": 900}]}
+
+    class FakeClient:
+        async def get(self, *a, **k):
+            return FakeResponse()
+
+    @server.asynccontextmanager
+    async def fake_http():
+        yield FakeClient()
+
+    monkeypatch.setattr(server, "get_cached_sites", slow_sites)
+    monkeypatch.setattr(server, "get_http_client", fake_http)
+    monkeypatch.setattr(server, "LOCAL_WAIT", 0.05)
+    started = time.time()
+    results = asyncio.run(server.search_stops("slussen"))
+    assert time.time() - started < 2
+    assert [r.id for r in results] == ["9192"]
+
+
+def test_search_query_is_bounded():
+    from fastapi.testclient import TestClient
+
+    client = TestClient(server.app)
+    assert client.get("/api/stops/search", params={"q": "x" * 61}).status_code == 422

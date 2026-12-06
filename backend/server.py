@@ -367,8 +367,11 @@ async def root():
     return {"message": "Stockholm Transit Search API"}
 
 
+LOCAL_WAIT = 1.5  # seconds
+
+
 @api_router.get("/stops/search")
-async def search_stops(q: str = Query(..., min_length=2)):
+async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
     """Smart stop search — synonym matching + local cache + v2 stop-finder."""
     results_map: dict[str, StopSearchResult] = {}
 
@@ -459,8 +462,12 @@ async def search_stops(q: str = Query(..., min_length=2)):
     local_task = asyncio.create_task(local_search())
     v2_task = asyncio.create_task(v2_search())
 
-    # Run local search first (instant), then wait for v2 to enrich with locality
-    await local_task
+    # Local search is instant when the stop list is cached. On a cold start the list takes seconds to load:
+    # do not wait for it (the task keeps running and warms the cache for the next search)
+    try:
+        await asyncio.wait_for(asyncio.shield(local_task), timeout=LOCAL_WAIT)
+    except asyncio.TimeoutError:
+        logger.info("Stop list still loading, answering from the stop-finder")
 
     if len(results_map) == 0:
         # No local results - wait for v2 (up to 3s)
@@ -479,11 +486,33 @@ async def search_stops(q: str = Query(..., min_length=2)):
     return results[:15]
 
 
+DEP_TTL = 10  # seconds: every board and alert watching the same stop shares one SL call
+_dep_cache: dict = {}  # (site_id, forecast) -> (timestamp, response)
+_dep_inflight: dict = {}  # (site_id, forecast) -> running fetch
+
+
 @api_router.get("/departures/{site_id}", response_model=DeparturesResponse)
 async def get_departures(
-    site_id: str, forecast: int = Query(60, description="Forecast in minutes")
+    site_id: str, forecast: int = Query(60, ge=1, le=240, description="Forecast in minutes")
 ):
     """Get real-time departures for a specific stop/station"""
+    key = (site_id, forecast)
+    hit = _dep_cache.get(key)
+    if hit and time.time() - hit[0] < DEP_TTL:
+        return hit[1]
+    task = _dep_inflight.get(key)
+    if task is None:  # callers that arrive while a fetch runs wait for it instead of starting their own
+        task = _dep_inflight[key] = asyncio.ensure_future(_fetch_departures(site_id, forecast))
+        task.add_done_callback(lambda _: _dep_inflight.pop(key, None))
+    response = await asyncio.shield(task)
+    now = time.time()
+    for k in [k for k, (ts, _) in _dep_cache.items() if now - ts > 60]:  # keep the cache small
+        del _dep_cache[k]
+    _dep_cache[key] = (now, response)
+    return response
+
+
+async def _fetch_departures(site_id: str, forecast: int):
     try:
         async with get_http_client() as http:
             response = await http.get(
@@ -835,6 +864,10 @@ async def _load_gids():
     return {
         "point": {p["id"]: str(p["gid"]) for p in points if p.get("gid")},
         "platform": {str(p["pattern_point_gid"]): str(p["gid"]) for p in points if p.get("gid") and p.get("pattern_point_gid")},
+        "place": {
+            str(p["gid"]): {"name": (p.get("stop_area") or {}).get("name") or p.get("name", "?"), "lat": p["lat"], "lon": p["lon"]}
+            for p in points if p.get("gid") and p.get("lat") and p.get("lon")
+        },
     }
 
 
@@ -856,7 +889,9 @@ async def _load_realtime():
         raise HTTPException(status_code=502, detail="Realtime feed error")
     updates, vehicles = (_parse_feed(r.content) for r in responses)
     stops = {}  # GTFS stop id -> [(unix time, trip id)]
+    routes = {}  # trip id -> its upcoming GTFS stop ids, in order
     for e in updates.entity:
+        routes[e.trip_update.trip.trip_id] = [u.stop_id for u in e.trip_update.stop_time_update]
         for u in e.trip_update.stop_time_update:
             for ts in {u.arrival.time, u.departure.time} - {0}:
                 stops.setdefault(u.stop_id, []).append((ts, e.trip_update.trip.trip_id))
@@ -870,7 +905,7 @@ async def _load_realtime():
         for e in vehicles.entity
         if e.vehicle.HasField("position")
     }
-    return {"stops": stops, "positions": positions}
+    return {"stops": stops, "positions": positions, "routes": routes}
 
 
 def match_trip(stops, stop_gid, when, window=60, margin=15):
@@ -885,6 +920,20 @@ def match_trip(stops, stop_gid, when, window=60, margin=15):
     if not ranked or (len(ranked) > 1 and ranked[1][1] - ranked[0][1] < margin):
         return None
     return ranked[0][0]
+
+
+def poll_interval(whens, now):
+    """Seconds until a client should ask again: the further off the soonest upcoming time, the slower."""
+    ahead = min((w - now for w in whens if w > now), default=0)
+    for limit, seconds in ((120, 15), (600, 30), (1800, 60)):
+        if ahead <= limit:
+            return seconds
+    return 120
+
+
+def trip_route(realtime, places, trip):
+    """The stops a trip still has ahead, as [{name, lat, lon}] (stops we have no coordinates for are skipped)."""
+    return [places[s] for s in realtime["routes"].get(trip, []) if s in places]
 
 
 @api_router.get("/vehicle")
@@ -903,15 +952,20 @@ async def vehicle_position(
         whens = [to_stockholm(t).timestamp() for t in at]
     except ValueError:
         raise HTTPException(status_code=422, detail="Bad time")
-    gids = (await cached(_gids_cache, _gids_lock, 86400, _load_gids))["point" if stop_point_id else "platform"]
+    all_gids = await cached(_gids_cache, _gids_lock, 86400, _load_gids)
+    gids = all_gids["point" if stop_point_id else "platform"]
     realtime = await cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime)
+    poll = poll_interval(whens, time.time())
+    route = None  # the first matched trip's remaining stops, even when its vehicle is not reporting
     for ident, when in zip(ids, whens):
         trip = match_trip(realtime["stops"], gids.get(ident), when)
+        if trip and route is None:
+            route = trip_route(realtime, all_gids["place"], trip)
         vehicle = realtime["positions"].get(trip) if trip else None
         # a vehicle that stopped reporting is not "live"
         if vehicle and time.time() - vehicle["timestamp"] <= 180:
-            return {"vehicle": vehicle, "configured": True}
-    return {"vehicle": None, "configured": True}
+            return {"vehicle": vehicle, "route": route, "poll": poll, "configured": True}
+    return {"vehicle": None, "route": route, "poll": poll, "configured": True}
 
 
 # ── App setup ────────────────────────────────────────────────────
