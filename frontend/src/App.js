@@ -51,11 +51,13 @@ const TRANSPORT_MODES = [
 ];
 
 // Line badge component
+// Light rail by line number (the legend of SL's Spårtrafikkarta); pendeltåg (TRAIN 40-48) stays pink
+const RAIL_TONE = { 7: "spar", 12: "nockeby", 21: "liding", 25: "salt", 26: "salt", 27: "roslag", 28: "roslag", 29: "roslag", 30: "tvar", 31: "tvar" };
 const METRO_LINE_COLOR = { 10: "blue", 11: "blue", 13: "red", 14: "red", 17: "green", 18: "green", 19: "green" };
 
-const LineBadge = ({ line, mode }) => {
+const LineBadge = ({ line, mode, tone }) => {
   const metroColor = mode === "METRO" ? METRO_LINE_COLOR[line] : null;
-  const modeClass = metroColor ? `line-badge-metro-${metroColor}` : `line-badge-${mode?.toLowerCase() || "bus"}`;
+  const modeClass = tone ? `line-badge-${tone}` : metroColor ? `line-badge-metro-${metroColor}` : `line-badge-${mode?.toLowerCase() || "bus"}`;
   return (
     <span className={`line-badge ${modeClass}`} data-testid="line-badge">
       {line}
@@ -67,7 +69,7 @@ const LineBadge = ({ line, mode }) => {
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
 const useVehicles = (requests) => {
   const key = JSON.stringify(requests);
-  const [state, setState] = useState({ key: "", vehicles: [], routes: [], paths: [], configured: true, failed: false });
+  const [state, setState] = useState({ key: "", vehicles: [], routes: [], paths: [], stops: [], configured: true, failed: false });
   useEffect(() => {
     const reqs = JSON.parse(key);
     let stale = false;
@@ -80,9 +82,9 @@ const useVehicles = (requests) => {
         const asked = res.filter((_, i) => reqs[i]);
         if (asked.length && asked.every((r) => !r)) {
           // the backend did not answer: keep what we showed, and say so
-          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], paths: [], configured: true }), failed: true }));
+          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], paths: [], stops: [], configured: true }), failed: true }));
         } else {
-          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null), paths: res.map((r) => r?.path || null),
+          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null), paths: res.map((r) => r?.path || null), stops: res.map((r) => r?.stop || null),
             configured: res.every((r) => r?.configured !== false), failed: false });
         }
         // the backend says how soon to ask again: slower while the vehicle is far off
@@ -106,7 +108,10 @@ const VehicleNote = ({ children }) => <p className="text-xs text-muted-foregroun
 // the colour class of a line: metro lines have their own, the rest follow the mode
 const toneOf = (d) => {
   const c = d.transport_mode === "METRO" ? METRO_LINE_COLOR[d.line] : null;
-  return c ? `metro-${c}` : (d.transport_mode || "bus").toLowerCase();
+  if (c) return `metro-${c}`;
+  if (d.transport_mode === "BUS" && d.line_group === "Blåbuss") return "bus-blue";
+  if (d.transport_mode === "TRAM" || d.transport_mode === "TRAIN") return RAIL_TONE[d.line] || d.transport_mode.toLowerCase();
+  return (d.transport_mode || "bus").toLowerCase();
 };
 
 const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
@@ -115,7 +120,7 @@ const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
 const VehicleBox = ({ departure, siblings, stop }) => {
   // the clicked departure first: its route and track are the ones drawn
   const deps = [departure, ...siblings.filter((d) => d !== departure && d.stop_point_id && !isCancelled(d))].slice(0, 5);
-  const { vehicles, routes, paths, loaded, configured, failed } = useVehicles(deps.map((d) => (
+  const { vehicles, routes, paths, stops, loaded, configured, failed } = useVehicles(deps.map((d) => (
     { at: [d.expected || d.scheduled], stop_point_id: [d.stop_point_id], line: d.line, mode: d.transport_mode }
   )));
     // each vehicle is labelled with its time to the station
@@ -131,7 +136,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
-          <VehicleMap vehicles={marks} route={route} path={paths[0]} tone={toneOf(departure)} stop={stop} />
+          <VehicleMap vehicles={marks} route={route} path={paths[0]} tone={toneOf(departure)} stop={stops[0] ? { ...stop, ...stops[0] } : stop} />
         </MapBox>
       </div>
       {route && (
@@ -186,7 +191,7 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
       // Keyboard and screen readers use the radio button.
       onClick={(e) => { if (canShow && !e.target.closest("button, [data-vehicle-map]")) setShowVehicle((v) => !v); }}
     >
-      <LineBadge line={departure.line} mode={departure.transport_mode} />
+      <LineBadge line={departure.line} mode={departure.transport_mode} tone={toneOf(departure)} />
       <div className="flex-1 min-w-[6rem]">
         <div className="flex items-center gap-2">
           <span className="min-w-0 text-foreground font-medium break-words">{departure.destination}</span>

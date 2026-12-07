@@ -35,20 +35,30 @@
         /* Transit modes: text/icon shade and a stronger fill shade for badges */
         --bus: 0 91% 71%;
         --bus-fill: 0 84% 60%;
-        --metro: 213 94% 68%;
-        --metro-fill: 217 91% 60%;
-        --train: 329 86% 70%;
-        --train-fill: 330 81% 60%;
+        --metro: 199 90% 60%;
+        --metro-fill: 199 100% 41%;
+        --train: 332 86% 72%;
+        --train-fill: 332 82% 67%;
         --tram: 48 96% 53%;
         --tram-fill: 45 93% 47%;
         --ship: 188 86% 53%;
         --ship-fill: 189 94% 43%;
         /* Stockholm metro lines: green 17-19, red 13-14, blue 10-11 */
-        --metro-green: 142 69% 58%;
-        --metro-green-fill: 142 71% 45%;
+        --metro-green: 150 70% 55%;
+        --metro-green-fill: 150 100% 35%;
         --metro-red: 0 91% 71%;
-        --metro-red-fill: 0 84% 60%;
+        --metro-red-fill: 358 78% 51%;
         --walk: 0 0% 45%;
+        /* Blåbuss and Tvärbanan have colours of their own */
+        --bluebus: 212 85% 62%;
+        --bluebus-fill: 212 90% 44%;
+        /* SL rail map colours (sl.se Spårtrafikkarta); the same in both themes */
+        --tone-spar: 103 3% 51%;
+        --tone-nockeby: 211 21% 55%;
+        --tone-liding: 24 57% 45%;
+        --tone-tvar: 31 74% 50%;
+        --tone-salt: 181 100% 34%;
+        --tone-roslag: 295 29% 51%;
     }
 }
 
@@ -80,13 +90,14 @@
 
         /* darker text shades for contrast on white */
         --bus: 0 72% 42%;
-        --metro: 217 80% 45%;
-        --train: 330 70% 42%;
+        --metro: 199 100% 30%;
+        --train: 332 70% 42%;
         --tram: 35 90% 31%;
         --ship: 189 90% 27%;
-        --metro-green: 142 70% 27%;
+        --metro-green: 150 100% 24%;
         --metro-red: 0 72% 42%;
         --walk: 0 0% 55%;
+        --bluebus: 212 85% 38%;
     }
 }
 

@@ -93,6 +93,7 @@ class Departure(BaseModel):
     state: Optional[str] = None
     deviations: Optional[List[str]] = None
     stop_point_id: Optional[int] = None  # for /vehicle
+    line_group: Optional[str] = None  # SL's own grouping, e.g. "Blåbuss", "Tvärbanan"
 
 
 class DeparturesResponse(BaseModel):
@@ -538,6 +539,11 @@ async def _fetch_departures(site_id: str, forecast: int):
             site_name = f"Stop {site_id}"
             if raw_departures and raw_departures[0].get("stop_area"):
                 site_name = raw_departures[0]["stop_area"].get("name", site_name)
+            # a site can hold several named stops (Karlaplan metro + Värtavägen buses): the site's own name, not the first departure's
+            try:
+                site_name = next((s["name"] for s in await get_cached_sites() if str(s.get("id")) == site_id and s.get("name")), site_name)
+            except HTTPException:
+                pass  # the departures matter more than the name
 
             for dep in raw_departures:
                 line_info = dep.get("line", {})
@@ -556,6 +562,7 @@ async def _fetch_departures(site_id: str, forecast: int):
                         transport_mode=transport_mode,
                         state=dep.get("state"),
                         stop_point_id=(dep.get("stop_point") or {}).get("id"),
+                        line_group=line_info.get("group_of_lines"),
                         deviations=[d.get("message", "") for d in dep.get("deviations", [])]
                         if dep.get("deviations")
                         else None,
@@ -1025,7 +1032,9 @@ async def vehicle_position(
         stops = [[p["lat"], p["lon"]] for p in route or []]
         here = [vehicle["lat"], vehicle["lon"]] if vehicle else None
         path = rail_path(line, mode, stops, here) if line else None
-        return {"vehicle": vehicle, "route": route, "path": path, "poll": poll, "configured": True}
+        # the stop point itself (the board's stop is centred on the whole station, which can be a metro hall away from the bus stop)
+        stop = all_gids["place"].get(gids.get(ids[0]))
+        return {"vehicle": vehicle, "route": route, "path": path, "stop": stop, "poll": poll, "configured": True}
 
     route = None  # the first matched trip's remaining stops, even when its vehicle is not reporting
     for ident, when in zip(ids, whens):

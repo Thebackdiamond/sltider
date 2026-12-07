@@ -29,10 +29,23 @@ const legClass = (mode) => `route-leg route-${MODE_CLASS[mode] || "walk"}`;
 // A live vehicle: arrow pointing the way it is heading
 // With a line (the departure map): a pin in the colour of the line, its number inside and an arrow orbiting it.
 // Without one (the trip map): the plain yellow arrow.
-const vehicleIcon = ({ bearing, line, tone }, selected) =>
-  line
+// The feed's bearing, or else the way to the next stop ahead (more than 60 m off) when it leaves the bearing out
+const heading = (v) => {
+  if (v.bearing) return v.bearing;
+  const kx = Math.cos((v.lat * Math.PI) / 180);
+  for (const p of v.route || []) {
+    const dx = (p.lon - v.lon) * kx;
+    const dy = p.lat - v.lat;
+    if (Math.hypot(dx, dy) * 111320 > 60) return (Math.atan2(dx, dy) * 180) / Math.PI;
+  }
+  return 0;
+};
+
+const vehicleIcon = (v, selected) => {
+  const { bearing, line, tone } = v;
+  return line
     ? new L.DivIcon({
-        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}"><i class="vpin-dir" style="transform:rotate(${bearing || 0}deg)"></i>${String(line).replace(/[^\w]/g, "")}</div>`,
+        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"></i>${String(line).replace(/[^\w]/g, "")}</div>`,
         iconSize: [34, 34],
         iconAnchor: [17, 17],
         className: "",
@@ -43,6 +56,7 @@ const vehicleIcon = ({ bearing, line, tone }, selected) =>
         iconAnchor: [15, 15],
         className: "",
       });
+};
 
 const Vehicle = ({ vehicle, selected, onSelect }) => (
   <Marker
@@ -52,7 +66,9 @@ const Vehicle = ({ vehicle, selected, onSelect }) => (
     title={vehicle.line ? `${vehicle.line}` : "Fordon"}
     eventHandlers={onSelect ? { click: onSelect } : undefined}
   >
-    {vehicle.label && <Tooltip permanent direction="top" offset={[0, vehicle.line ? -20 : -14]}>{vehicle.label}</Tooltip>}
+    {vehicle.label && (vehicle.line
+      ? <Tooltip permanent direction="right" offset={[18, 0]} className="map-label">{vehicle.label}</Tooltip>
+      : <Tooltip permanent direction="top" offset={[0, -14]}>{vehicle.label}</Tooltip>)}
   </Marker>
 );
 
@@ -156,26 +172,42 @@ export const StopMap = ({ stop }) => (
 // The vehicles of a line and direction (each labelled with its time to the station), the stops the first one has ahead
 // and the board's own stop. Rail follows the real track (`path`); without one the line goes straight from stop to stop
 // Click a vehicle to see its own route. `route`, `path` and `tone` are the clicked departure's, for when it has no vehicle on the map.
+// Chaikin corner cutting: stop-to-stop straight lines become smooth curves
+const smooth = (pts, rounds = 2) => {
+  for (let r = 0; r < rounds && pts.length > 2; r++) {
+    const out = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [a, b] = [pts[i], pts[i + 1]];
+      out.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+    }
+    out.push(pts[pts.length - 1]);
+    pts = out;
+  }
+  return pts;
+};
+
 export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, tone: ownTone, stop }) => {
   const [sel, setSel] = useState(0);
   const cur = vehicles[sel];
   const route = cur ? cur.route : ownRoute;
   const tone = cur ? cur.tone : ownTone;
-  const line = (cur ? cur.path : ownPath) || (route ? route.map((p) => [p.lat, p.lon]) : []);
+  const line = (cur ? cur.path : ownPath) || (route ? smooth(route.map((p) => [p.lat, p.lon])) : []);
   const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
-  const points = [...vehicles.map((v) => [v.lat, v.lon]), ...line, ...(route || []).map((p) => [p.lat, p.lon]), mine].filter(Boolean);
+  // fit the clicked departure's vehicle and the stop; the whole route would zoom out to the end of the line
+  const first = vehicles[0] && [vehicles[0].lat, vehicles[0].lon];
+  const points = [first, mine, ...(first ? [] : (route || []).slice(0, 4).map((p) => [p.lat, p.lon]))].filter(Boolean);
   return (
     <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
       <BaseTiles />
       {line.length > 1 && <Polyline positions={line} className={`route-leg route-${tone}`} weight={6} />}
       {(route || []).map((p, k) => (
-        <CircleMarker key={k} center={[p.lat, p.lon]} radius={3} className="stop-dot stop-dot-mini">
-          <Tooltip direction="top">{p.name}</Tooltip>
+        <CircleMarker key={k} center={[p.lat, p.lon]} radius={2.5} className="stop-dot stop-dot-mini">
+          <Tooltip direction="top" className="map-label">{p.name}</Tooltip>
         </CircleMarker>
       ))}
       {mine && (
-        <CircleMarker center={mine} radius={9} className="stop-dot stop-dot-end">
-          <Tooltip permanent direction="top">{stop.name}</Tooltip>
+        <CircleMarker center={mine} radius={8} className="stop-dot stop-dot-end">
+          <Tooltip permanent direction="bottom" offset={[0, 8]} className="map-label">{stop.name}</Tooltip>
         </CircleMarker>
       )}
       {vehicles.map((v, i) => <Vehicle key={i} vehicle={v} selected={i === sel} onSelect={() => setSel(i)} />)}

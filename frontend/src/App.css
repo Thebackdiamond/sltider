@@ -113,6 +113,12 @@ main :is(h2, h3) {
     @apply bg-transit-ship-fill/20 text-transit-ship border-transit-ship-fill/40;
 }
 
+.line-badge-bus-blue {
+    background: hsl(var(--bluebus-fill) / 0.2);
+    color: hsl(var(--bluebus));
+    border-color: hsl(var(--bluebus-fill) / 0.4);
+}
+
 .line-badge-walk {
     @apply bg-transit-walk/20 text-muted-foreground border-transit-walk/40;
 }
@@ -165,6 +171,7 @@ main :is(h2, h3) {
 .route-train { stroke: hsl(var(--train-fill)); }
 .route-tram { stroke: hsl(var(--tram-fill)); }
 .route-ship { stroke: hsl(var(--ship-fill)); }
+.route-bus-blue { stroke: hsl(var(--bluebus-fill)); }
 .route-walk { stroke: hsl(var(--walk)); stroke-dasharray: 2 8; }
 
 .stop-dot {
@@ -236,15 +243,15 @@ main :is(h2, h3) {
     font-weight: 700;
     line-height: 1;
 }
-.vpin-dir { position: absolute; inset: -9px; pointer-events: none; }
+.vpin-dir { position: absolute; inset: -16px; pointer-events: none; filter: drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff); }
 .vpin-dir::before {
     content: "";
     position: absolute;
     left: 50%;
     top: 0;
-    margin-left: -5px;
-    border: 5px solid transparent;
-    border-bottom: 8px solid var(--pin);
+    margin-left: -7px;
+    border: 7px solid transparent;
+    border-bottom: 12px solid var(--pin);
     border-top: 0;
 }
 .vpin-on { box-shadow: 0 0 0 3px hsl(222 47% 12%), 0 2px 10px rgb(0 0 0 / 0.5); transform: scale(1.12); }
@@ -255,3 +262,31 @@ main :is(h2, h3) {
 .vpin-train { --pin: hsl(var(--train-fill)); }
 .vpin-tram { --pin: hsl(var(--tram-fill)); color: #1a1a1a; }
 .vpin-ship { --pin: hsl(var(--ship-fill)); }
+.vpin-bus-blue { --pin: hsl(var(--bluebus-fill)); }
+
+/* Small map labels: a vehicle's minutes beside its pin, the station's name */
+.leaflet-tooltip.map-label {
+    padding: 1px 5px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
+    border-radius: 4px;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+.leaflet-tooltip.map-label::before { display: none; }
+
+/* SL rail map colours: Spårväg City, Nockebybanan, Lidingöbanan, Tvärbanan, Saltsjöbanan, Roslagsbanan */
+.line-badge-spar, .vpin-spar, .route-spar { --tone: var(--tone-spar); }
+.line-badge-nockeby, .vpin-nockeby, .route-nockeby { --tone: var(--tone-nockeby); }
+.line-badge-liding, .vpin-liding, .route-liding { --tone: var(--tone-liding); }
+.line-badge-tvar, .vpin-tvar, .route-tvar { --tone: var(--tone-tvar); }
+.line-badge-salt, .vpin-salt, .route-salt { --tone: var(--tone-salt); }
+.line-badge-roslag, .vpin-roslag, .route-roslag { --tone: var(--tone-roslag); }
+.line-badge-spar, .line-badge-nockeby, .line-badge-liding, .line-badge-tvar, .line-badge-salt, .line-badge-roslag {
+    background: hsl(var(--tone) / 0.2);
+    color: color-mix(in srgb, hsl(var(--tone)) 55%, black);
+    border-color: hsl(var(--tone) / 0.45);
+}
+:root:not(.light) :is(.line-badge-spar, .line-badge-nockeby, .line-badge-liding, .line-badge-tvar, .line-badge-salt, .line-badge-roslag) { color: color-mix(in srgb, hsl(var(--tone)) 65%, white); }
+.vpin-spar, .vpin-nockeby, .vpin-liding, .vpin-tvar, .vpin-salt, .vpin-roslag { --pin: hsl(var(--tone)); }
+.route-spar, .route-nockeby, .route-liding, .route-tvar, .route-salt, .route-roslag { stroke: hsl(var(--tone)); }

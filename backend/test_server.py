@@ -177,3 +177,19 @@ def test_rail_lines_file_is_sane():
         assert len(path) >= 2, line
         assert all(58.5 < lat < 60.2 and 16.8 < lon < 19.2 for lat, lon in path), line  # Stockholm region
         assert all(server._locate(path, p)[0] < 1 for p in path[:: max(1, len(path) // 10)]), line  # self-consistent
+
+
+def test_vehicle_answer_carries_the_stop_point_position(monkeypatch):
+    # a transfer station: the board's stop is the whole station, /vehicle names the bus stop itself
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("TRAFIKLAB_RT_KEY", "x")
+    gids = {"point": {10045: "G1"}, "platform": {}, "place": {"G1": {"name": "Värtavägen", "lat": 59.34, "lon": 18.1}}}
+    realtime = {"stops": {}, "positions": {}, "routes": {}}
+
+    async def fake_cached(cache, lock, ttl, load):
+        return gids if load is server._load_gids else realtime
+
+    monkeypatch.setattr(server, "cached", fake_cached)
+    r = TestClient(server.app).get("/api/vehicle", params={"at": "2026-01-15T10:00:00+01:00", "stop_point_id": 10045})
+    assert r.json()["stop"] == {"name": "Värtavägen", "lat": 59.34, "lon": 18.1}
