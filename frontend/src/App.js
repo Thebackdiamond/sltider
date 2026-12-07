@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useDismiss } from "@/lib/useDismiss";
 import { dueAlerts, isCancelled } from "@/lib/departures";
+import { t, LANG, switchLang } from "@/lib/i18n";
 import {
   Search,
   Star,
@@ -41,12 +42,12 @@ const API = `${BACKEND_URL}/api`;
 axios.defaults.timeout = 20000;
 
 const TRANSPORT_MODES = [
-  { key: "ALL", label: "Alla", icon: null },
-  { key: "BUS", label: "Buss", icon: Bus, color: "text-transit-bus" },
-  { key: "METRO", label: "Tunnelbana", icon: Train, color: "text-transit-metro" },
-  { key: "TRAIN", label: "Pendeltåg", icon: Train, color: "text-transit-train" },
-  { key: "TRAM", label: "Spårvagn", icon: TramFront, color: "text-transit-tram" },
-  { key: "SHIP", label: "Båt", icon: Ship, color: "text-transit-ship" },
+  { key: "ALL", label: t("Alla"), icon: null },
+  { key: "BUS", label: t("Buss"), icon: Bus, color: "text-transit-bus" },
+  { key: "METRO", label: t("Tunnelbana"), icon: Train, color: "text-transit-metro" },
+  { key: "TRAIN", label: t("Pendeltåg"), icon: Train, color: "text-transit-train" },
+  { key: "TRAM", label: t("Spårvagn"), icon: TramFront, color: "text-transit-tram" },
+  { key: "SHIP", label: t("Båt"), icon: Ship, color: "text-transit-ship" },
 ];
 
 // Line badge component
@@ -108,28 +109,28 @@ const VehicleBox = ({ departure, stop }) => {
   ]);
   const vehicle = vehicles[0];
   const route = routes[0]?.length > 1 ? routes[0] : null;
-  if (!loaded) return <VehicleNote>Letar efter fordonet...</VehicleNote>;
-  if (!configured) return <VehicleNote>Livepositioner är inte aktiverade.</VehicleNote>;
-  if (!vehicle && !route && failed) return <VehicleNote>Kunde inte hämta fordonets position. Försöker igen.</VehicleNote>;
-  if (!vehicle && !route) return <VehicleNote>Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.</VehicleNote>;
+  if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
+  if (!configured) return <VehicleNote>{t("Livepositioner är inte aktiverade.")}</VehicleNote>;
+  if (!vehicle && !route && failed) return <VehicleNote>{t("Kunde inte hämta fordonets position. Försöker igen.")}</VehicleNote>;
+  if (!vehicle && !route) return <VehicleNote>{t("Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.")}</VehicleNote>;
   return (
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
-        <MapBox label={`Karta över linje ${departure.line} mot ${departure.destination}`}>
+        <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
           <VehicleMap vehicle={vehicle} route={route} path={paths[0]} mode={departure.transport_mode} stop={stop} />
         </MapBox>
       </div>
       {route && (
         <details className="text-xs text-muted-foreground">
-          <summary className="min-h-11 flex items-center cursor-pointer">Visa hållplatser ({route.length})</summary>
+          <summary className="min-h-11 flex items-center cursor-pointer">{t("Visa hållplatser ({0})", route.length)}</summary>
           <ol className="list-decimal pl-6 pb-2 space-y-0.5">
             {route.map((p, k) => <li key={k}>{p.name}</li>)}
           </ol>
         </details>
       )}
       <VehicleNote>
-        {vehicle ? "Gul pil: fordonet just nu. " : "Fordonets position hittades inte. "}
-        {route && "Linjen visar återstående hållplatser. "}Uppdateras var 15:e sekund.
+        {vehicle ? t("Gul pil: fordonet just nu. ") : t("Fordonets position hittades inte. ")}
+        {route && t("Linjen visar återstående hållplatser. ")}{t("Uppdateras var 15:e sekund.")}
       </VehicleNote>
     </div>
   );
@@ -148,10 +149,10 @@ const TripMapLive = ({ legs }) => {
   const live = vehicles.filter(Boolean).length;
   return (
     <>
-      <MapBox label="Karta över resan">
+      <MapBox label={t("Karta över resan")}>
         <TripMap legs={legs} vehicles={vehicles} />
       </MapBox>
-      {live > 0 && <span className="sr-only" role="status">{live} fordon visas live på kartan</span>}
+      {live > 0 && <span className="sr-only" role="status">{t("{0} fordon visas live på kartan", live)}</span>}
     </>
   );
 };
@@ -161,7 +162,7 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
   const [showVehicle, setShowVehicle] = useState(false);
   const hasDeviation = departure.deviations && departure.deviations.length > 0;
   const cancelled = isCancelled(departure);
-  const alertLabel = `${isAlerted ? "Ta bort bevakning" : "Bevaka avgång"} för linje ${departure.line} mot ${departure.destination}`;
+  const alertLabel = t(isAlerted ? "Ta bort bevakning för linje {0} mot {1}" : "Bevaka avgång för linje {0} mot {1}", departure.line, departure.destination);
   return (
     <div
       className="departure-row flex flex-wrap items-center gap-2 sm:gap-4 p-[min(0.75rem,3vw)] sm:p-4 border-b border-border"
@@ -173,7 +174,7 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
           <span className="min-w-0 text-foreground font-medium break-words">{departure.destination}</span>
           {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
         </div>
-        {cancelled && <p className="text-xs font-bold text-danger mt-0.5">Inställd</p>}
+        {cancelled && <p className="text-xs font-bold text-danger mt-0.5">{t("Inställd")}</p>}
         {hasDeviation && !/^inställd\.?$/i.test(departure.deviations[0]) && (
           <p className="text-xs text-highlight line-clamp-2 mt-0.5">{departure.deviations[0]}</p>
         )}
@@ -183,8 +184,8 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
           <button
             onClick={() => setShowVehicle((v) => !v)}
             className={`icon-btn ${showVehicle ? "text-highlight" : "text-muted-foreground hover:text-foreground"}`}
-            title="Visa fordonet på karta"
-            aria-label={`Visa fordonet för linje ${departure.line} mot ${departure.destination} på karta`}
+            title={t("Visa fordonet på karta")}
+            aria-label={t("Visa fordonet för linje {0} mot {1} på karta", departure.line, departure.destination)}
             aria-expanded={showVehicle}
           >
             <Radio className="w-4 h-4" />
@@ -194,7 +195,7 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
           <button
             onClick={() => onToggleAlert(departure)}
             className={`icon-btn ${isAlerted ? "text-highlight" : "text-muted-foreground hover:text-foreground"}`}
-            title={isAlerted ? "Ta bort bevakning" : "Bevaka avgång"}
+            title={isAlerted ? t("Ta bort bevakning") : t("Bevaka avgång")}
             aria-label={alertLabel}
             aria-pressed={isAlerted}
             data-testid="departure-alert-toggle"
@@ -203,7 +204,7 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
           </button>
         )}
         <span className={`time-display text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
-          {departure.display_time}
+          {departure.display_time === "Nu" ? t("Nu") : departure.display_time}
         </span>
       </div>
       {showVehicle && <div className="w-full basis-full"><VehicleBox departure={departure} stop={stop} /></div>}
@@ -231,7 +232,7 @@ const StopName = ({ name, locality, className = "" }) => (
   </span>
 );
 
-const SEARCH_FAILED = "Sökningen misslyckades. Kontrollera anslutningen och försök igen.";
+const SEARCH_FAILED = t("Sökningen misslyckades. Kontrollera anslutningen och försök igen.");
 
 // Arrow keys move between a search input and its results
 const arrowKeys = (e) => {
@@ -249,7 +250,7 @@ const SearchStatus = ({ query, search }) => {
   let message = "";
   if (query.length >= 2 && !search.searching) {
     if (search.error) message = SEARCH_FAILED;
-    else message = n ? `${n} ${n === 1 ? "hållplats" : "hållplatser"} hittades` : "Inga hållplatser hittades";
+    else message = n ? t(n === 1 ? "{0} hållplats hittades" : "{0} hållplatser hittades", n) : t("Inga hållplatser hittades");
   }
   return <p className="sr-only" role="status">{message}</p>;
 };
@@ -279,7 +280,7 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
       />
       {(stop || query) && (
         <button type="button" onClick={() => { setStop(null); setQuery(""); }}
-          aria-label={`Rensa ${label.toLowerCase()}`}
+          aria-label={t("Rensa {0}", label.toLowerCase())}
           className="icon-btn absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
           <X className="w-4 h-4" />
         </button>
@@ -304,7 +305,7 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
       )}
     </div>
     {!stop && !search.searching && query.length >= 2 && search.results.length === 0 && (
-      <p className="text-sm text-muted-foreground" aria-hidden="true">{search.error ? SEARCH_FAILED : "Inga hållplatser hittades"}</p>
+      <p className="text-sm text-muted-foreground" aria-hidden="true">{search.error ? SEARCH_FAILED : t("Inga hållplatser hittades")}</p>
     )}
     <SearchStatus query={stop ? "" : query} search={search} />
   </div>
@@ -326,7 +327,7 @@ const useFavorites = () => {
       if (prev.some((f) => f.id === stop.id)) return prev;
       const updated = [...prev, stop];
       localStorage.setItem("sl-favorites", JSON.stringify(updated));
-      toast.success(`${stop.name} tillagd i favoriter`);
+      toast.success(t("{0} tillagd i favoriter", stop.name));
       return updated;
     });
   }, []);
@@ -335,7 +336,7 @@ const useFavorites = () => {
     setFavorites((prev) => {
       const updated = prev.filter((f) => f.id !== stopId);
       localStorage.setItem("sl-favorites", JSON.stringify(updated));
-      toast.info("Borttagen från favoriter");
+      toast.info(t("Borttagen från favoriter"));
       return updated;
     });
   }, []);
@@ -382,7 +383,7 @@ const ShowOnMap = ({ stop, open, onToggle }) =>
       type="button"
       onClick={onToggle}
       className={`icon-btn hover:bg-secondary ${open ? "text-foreground" : "text-muted-foreground"}`}
-      aria-label={`${open ? "Dölj" : "Visa"} ${stop.name} på karta`}
+      aria-label={t(open ? "Dölj {0} på karta" : "Visa {0} på karta", stop.name)}
       aria-expanded={open}
     >
       <MapPin className="w-4 h-4" />
@@ -390,13 +391,13 @@ const ShowOnMap = ({ stop, open, onToggle }) =>
   ) : null;
 const StopMapBox = ({ stop }) => (
   <div className="h-40 rounded overflow-hidden mx-1 mb-1">
-    <MapBox label={`Karta över ${stop.name}`}>
+    <MapBox label={t("Karta över {0}", stop.name)}>
       <StopMap stop={stop} />
     </MapBox>
   </div>
 );
 const MapFallback = () => (
-  <div className="h-full w-full flex items-center justify-center text-sm text-muted-foreground" role="status">Laddar karta...</div>
+  <div className="h-full w-full flex items-center justify-center text-sm text-muted-foreground" role="status">{t("Laddar karta...")}</div>
 );
 
 // A map chunk that fails to load (offline, new deploy) would unmount the whole app without this
@@ -407,9 +408,9 @@ class MapErrorBoundary extends Component {
     if (!this.state.failed) return this.props.children;
     return (
       <div className="h-full w-full flex flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground" role="alert">
-        Kartan kunde inte laddas.
+        {t("Kartan kunde inte laddas.")}
         <button type="button" onClick={() => window.location.reload()} className="min-h-11 px-4 rounded border border-border text-foreground hover:bg-secondary">
-          Ladda om sidan
+          {t("Ladda om sidan")}
         </button>
       </div>
     );
@@ -476,7 +477,7 @@ const useNotifications = () => {
       if (prev.some((a) => a.key === key)) return prev;
       const updated = [...prev, { key, stopId, stopName, line, destination, mode, createdAt: Date.now() }];
       localStorage.setItem("sl-alerts", JSON.stringify(updated));
-      toast.success(`Bevakning på för linje ${line} → ${destination}`);
+      toast.success(t("Bevakning på för linje {0} → {1}", line, destination));
       return updated;
     });
   }, []);
@@ -485,7 +486,7 @@ const useNotifications = () => {
     setAlerts((prev) => {
       const updated = prev.filter((a) => a.key !== key);
       localStorage.setItem("sl-alerts", JSON.stringify(updated));
-      toast.info("Bevakning borttagen");
+      toast.info(t("Bevakning borttagen"));
       return updated;
     });
   }, []);
@@ -505,8 +506,8 @@ const useNotifications = () => {
         try {
           const { data } = await axios.get(`${API}/departures/${stopId}`);
           dueAlerts(alerts, stopId, data.departures || [], seen.current).forEach((dep) => {
-            const title = `Linje ${dep.line} → ${dep.destination}`;
-            const body = `Avgår ${dep.display_time} från ${alerts.find((a) => a.stopId === stopId).stopName}`;
+            const title = t("Linje {0} → {1}", dep.line, dep.destination);
+            const body = t("Avgår {0} från {1}", dep.display_time === "Nu" ? t("Nu") : dep.display_time, alerts.find((a) => a.stopId === stopId).stopName);
             try {
               new Notification(title, { body, icon: "/favicon.svg", tag: `${stopId}-${dep.line}-${dep.scheduled}` });
             } catch {
@@ -534,7 +535,6 @@ function useTheme() {
   const toggle = () => {
     const next = !light;
     document.documentElement.classList.toggle("light", next);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next ? "#fafafa" : "#0a0a0a");
     try { localStorage.setItem("sl-theme", next ? "light" : "dark"); } catch { /* private mode */ }
     setLight(next);
   };
@@ -661,7 +661,7 @@ const Home = () => {
       return;
     }
     if (notifPerm !== "granted" && (await requestPermission()) !== "granted") {
-      toast.error("Tillåt notiser i webbläsaren för att bevaka avgångar");
+      toast.error(t("Tillåt notiser i webbläsaren för att bevaka avgångar"));
       return;
     }
     addAlert(selectedStop.id, selectedStop.name, line, destination, transport_mode);
@@ -670,8 +670,8 @@ const Home = () => {
   // Fetch nearby stops
   const handleFetchNearby = () => {
     if (!navigator.geolocation) {
-      setLocationError("Geolokalisering stöds inte i din webbläsare");
-      toast.error("Geolokalisering stöds inte i din webbläsare");
+      setLocationError(t("Geolokalisering stöds inte i din webbläsare"));
+      toast.error(t("Geolokalisering stöds inte i din webbläsare"));
       return;
     }
     
@@ -691,35 +691,35 @@ const Home = () => {
             
             setNearbyStops(response.data.stops || []);
             if (response.data.stops?.length === 0) {
-              toast.info("Inga hållplatser hittades i närheten");
+              toast.info(t("Inga hållplatser hittades i närheten"));
             } else {
-              toast.success(`Hittade ${response.data.stops.length} hållplatser`);
+              toast.success(t("Hittade {0} hållplatser", response.data.stops.length));
               setNearbyView("list"); // Default to list view
             }
           } catch (error) {
             console.error('Nearby stops error:', error);
-            toast.error("Kunde inte hämta hållplatser i närheten");
-            setLocationError("Kunde inte hämta hållplatser");
+            toast.error(t("Kunde inte hämta hållplatser i närheten"));
+            setLocationError(t("Kunde inte hämta hållplatser"));
           } finally {
             setIsLoadingNearby(false);
           }
         },
         (error) => {
           console.error('Geolocation error:', error);
-          let errorMessage = "Kunde inte hämta din position.";
+          let errorMessage = t("Kunde inte hämta din position.");
           
           switch(error.code) {
             case error.PERMISSION_DENIED:
-              errorMessage = "Platsåtkomst nekades. Tillåt platsåtkomst i webbläsaren.";
+              errorMessage = t("Platsåtkomst nekades. Tillåt platsåtkomst i webbläsaren.");
               break;
             case error.POSITION_UNAVAILABLE:
-              errorMessage = "Din position kan inte hämtas just nu. Försök igen.";
+              errorMessage = t("Din position kan inte hämtas just nu. Försök igen.");
               break;
             case error.TIMEOUT:
-              errorMessage = "Det tog för lång tid att hämta din position. Försök igen.";
+              errorMessage = t("Det tog för lång tid att hämta din position. Försök igen.");
               break;
             default:
-              errorMessage = "Okänt fel vid hämtning av position.";
+              errorMessage = t("Okänt fel vid hämtning av position.");
           }
           
           setLocationError(errorMessage);
@@ -734,15 +734,15 @@ const Home = () => {
       );
     } catch (error) {
       console.error('Geolocation API error:', error);
-      setLocationError("Geolokalisering misslyckades");
-      toast.error("Geolokalisering misslyckades");
+      setLocationError(t("Geolokalisering misslyckades"));
+      toast.error(t("Geolokalisering misslyckades"));
       setIsLoadingNearby(false);
     }
   };
 
   // Plan trip
   const handlePlanTrip = async () => {
-    if (!tripFrom || !tripTo) { toast.error("Välj både start och mål"); return; }
+    if (!tripFrom || !tripTo) { toast.error(t("Välj både start och mål")); return; }
     setIsLoadingTrips(true);
     setTrips([]);
     setSelectedTrip(null);
@@ -762,7 +762,7 @@ const Home = () => {
       
       const response = await axios.get(`${API}/trips`, { params });
       setTrips(response.data.trips);
-      if (response.data.trips.length === 0) toast.info("Inga resor hittades");
+      if (response.data.trips.length === 0) toast.info(t("Inga resor hittades"));
     } catch (e) {
       setTripError(true);
     } finally {
@@ -783,39 +783,48 @@ const Home = () => {
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Header with Search */}
-      <header className="glass-header px-[min(1rem,4vw)] py-2 sm:py-4">
-        <div className="header-layout max-w-screen-xl mx-auto">
-          <div className="header-title flex flex-wrap items-center gap-x-4 mb-2 sm:mb-4">
-            <div className="flex items-center gap-2">
-              <Bus className="w-6 h-6 text-foreground" aria-hidden="true" />
-              <h1 className="whitespace-nowrap font-display text-xl sm:text-2xl font-black text-foreground tracking-tight">
-                SL Sök
-              </h1>
-            </div>
-            <div className="ml-auto flex items-center gap-4">
-              {(updatedAt || boardError) && (
-                <div className="flex items-center gap-2" role="status">
-                  {/* keyed so the dot pulses once per successful update */}
-                  <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-muted-foreground" : "live-pulse"} />
-                  <span className="small-label">{boardError ? "Ingen kontakt" : "Live"}</span>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={light ? "Byt till mörkt läge" : "Byt till ljust läge"}
-                className="icon-btn text-muted-foreground hover:text-foreground"
-              >
-                {light ? <Moon className="h-5 w-5" aria-hidden="true" /> : <Sun className="h-5 w-5" aria-hidden="true" />}
-              </button>
-            </div>
+      {/* Top bar */}
+      <header className="topbar px-[min(1rem,4vw)]">
+        <div className="max-w-screen-xl mx-auto h-14 flex items-center gap-3">
+          <Bus className="w-6 h-6 text-white" aria-hidden="true" />
+          <span className="whitespace-nowrap text-lg font-bold text-white tracking-tight">{t("SL Sök")}</span>
+          <div className="ml-auto flex items-center gap-1">
+            {(updatedAt || boardError) && (
+              <div className="flex items-center gap-2 mr-2" role="status">
+                {/* keyed so the dot pulses once per successful update */}
+                <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-white/50" : "live-pulse"} />
+                <span className="text-xs font-semibold text-white/70">{boardError ? t("Ingen kontakt") : "Live"}</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={switchLang}
+              aria-label={LANG === "en" ? "Byt till svenska" : "Switch to English"}
+              className="icon-btn w-auto px-2 text-xs font-bold text-white/70 hover:text-white"
+            >
+              {LANG === "en" ? "SV" : "EN"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={t(light ? "Byt till mörkt läge" : "Byt till ljust läge")}
+              className="icon-btn text-white/70 hover:text-white"
+            >
+              {light ? <Moon className="h-5 w-5" aria-hidden="true" /> : <Sun className="h-5 w-5" aria-hidden="true" />}
+            </button>
           </div>
+        </div>
+      </header>
 
+      {/* Main Content */}
+      <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-5 sm:py-8">
+        <section className="relative z-20 mb-4 sm:mb-6">
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">{t("Avgångar i realtid")}</h1>
+          <p className="mt-2 max-w-2xl text-muted-foreground">{t("Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.")}</p>
           {/* Main Search */}
           <div
             ref={searchRef}
-            className="header-search relative bg-card border border-border rounded-lg"
+            className="relative mt-5 max-w-3xl bg-card border border-border rounded-xl shadow-sm focus-within:ring-2 focus-within:ring-ring"
             onKeyDown={(e) => {
               arrowKeys(e);
               if (e.key === "Escape") {
@@ -830,8 +839,8 @@ const Home = () => {
                 type="text"
                 autoComplete="off"
                 enterKeyHint="search"
-                aria-label="Sök station eller hållplats"
-                placeholder="Sök hållplats"
+                aria-label={t("Sök station eller hållplats")}
+                placeholder={t("Sök hållplats")}
                 value={searchQuery}
                 onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
                 onFocus={() => setSearchOpen(true)}
@@ -841,7 +850,7 @@ const Home = () => {
                   const first = searchQuery.length >= 2 ? search.results[0] : recents[0];
                   if (first) handleSelectStop(first);
                 }}
-                className="h-12 w-full min-w-0 rounded-sm bg-transparent text-base text-foreground placeholder:text-muted-foreground"
+                className="h-12 w-full min-w-0 rounded-sm bg-transparent text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
                 data-testid="global-search-input"
               />
             </div>
@@ -850,17 +859,17 @@ const Home = () => {
               {search.searching && (
                 <div className="flex items-center justify-center gap-2 py-4 text-sm">
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Söker...</span>
+                  <span>{t("Söker...")}</span>
                 </div>
               )}
               {!search.searching && searchQuery.length >= 2 && search.results.length === 0 && (
                 <p className="py-4 px-3 text-center text-sm" aria-hidden="true">
-                  {search.error ? SEARCH_FAILED : "Inga resultat hittades"}
+                  {search.error ? SEARCH_FAILED : t("Inga resultat hittades")}
                 </p>
               )}
               {/* Search Results */}
               {!search.searching && search.results.length > 0 && (
-                <ul className="border-t border-border p-1" aria-label="Hållplatser">
+                <ul className="border-t border-border p-1" aria-label={t("Hållplatser")}>
                   {search.results.map((stop) => (
                     <li key={stop.id}>
                      <div className="flex items-center">
@@ -879,7 +888,7 @@ const Home = () => {
                         type="button"
                         onClick={() => (isFavorite(stop.id) ? removeFavorite(stop.id) : addFavorite(stop))}
                         className={`favorite-btn icon-btn ${isFavorite(stop.id) ? "active" : "text-muted-foreground"}`}
-                        aria-label={isFavorite(stop.id) ? "Ta bort " + stop.name + " från favoriter" : "Lägg till " + stop.name + " i favoriter"}
+                        aria-label={t(isFavorite(stop.id) ? "Ta bort {0} från favoriter" : "Lägg till {0} i favoriter", stop.name)}
                         data-testid="favorite-toggle-button"
                       >
                         <Star className="w-4 h-4" fill={isFavorite(stop.id) ? "currentColor" : "none"} />
@@ -894,15 +903,15 @@ const Home = () => {
               {searchQuery.length < 2 && recents.length > 0 && (
                 <div className="border-t border-border p-1">
                   <div className="flex items-center justify-between pl-3 text-xs text-muted-foreground">
-                    <span id="recents-label">Senaste sökningar</span>
+                    <span id="recents-label">{t("Senaste sökningar")}</span>
                     <button
                       type="button"
                       onClick={clearRecents}
                       className="min-h-11 px-3 hover:text-foreground transition-colors"
-                      aria-label="Rensa senaste sökningar"
+                      aria-label={t("Rensa senaste sökningar")}
                       data-testid="clear-recent-searches"
                     >
-                      Rensa
+                      {t("Rensa")}
                     </button>
                   </div>
                   <ul aria-labelledby="recents-label">
@@ -925,19 +934,16 @@ const Home = () => {
               )}
             </div>
           </div>
-        </div>
-      </header>
+        </section>
 
-      {/* Main Content */}
-      <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-3 sm:py-6">
         <Tabs value={activeTab} onValueChange={openTab} className="w-full">
-          <TabsList className="app-tabs flex flex-wrap w-full sm:inline-flex sm:w-auto h-auto bg-card border border-border p-1 mb-3 sm:mb-6">
+          <TabsList className="app-tabs flex w-full h-auto justify-start rounded-none bg-transparent border-b border-border p-0 mb-4 sm:mb-6">
             {[
-              ["departures", "Avgångar", Clock],
-              ["planner", "Reseplanerare", Navigation],
-              ["nearby", "Nära mig", LocateFixed],
+              ["departures", t("Avgångar"), Clock],
+              ["planner", t("Reseplanerare"), Navigation],
+              ["nearby", t("Nära mig"), LocateFixed],
             ].map(([value, label, Icon]) => (
-              <TabsTrigger key={value} value={value} className="flex-auto min-h-11 px-[min(0.5rem,2vw)] sm:px-3 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+              <TabsTrigger key={value} value={value} className="min-h-12 px-3 sm:px-5 rounded-none border-b-2 border-transparent -mb-px text-muted-foreground hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary data-[state=active]:text-primary">
                 <Icon className="hidden min-[400px]:block w-4 h-4 mr-2" aria-hidden="true" />
                 {label}
               </TabsTrigger>
@@ -948,13 +954,13 @@ const Home = () => {
           <TabsContent value="departures" className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-6">
               {/* Favorites: a scrolling strip on phones so departures stay near the top */}
-              <div className={`min-w-0 lg:bg-card lg:border lg:border-border lg:rounded-lg lg:p-6 ${favorites.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
+              <div className={`min-w-0 lg:bg-card lg:border lg:border-border lg:rounded-xl lg:shadow-sm lg:p-6 ${favorites.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
                 <h2 className="sr-only lg:not-sr-only font-display text-lg font-bold text-foreground lg:mb-4 lg:flex items-center gap-2">
                   <Star className="hidden lg:block w-5 h-5 text-highlight" aria-hidden="true" />
-                  Favoriter
+                  {t("Favoriter")}
                 </h2>
                 {favorites.length === 0 ? (
-                  <p className="text-muted-foreground text-sm">Inga favoriter ännu. Sök och spara hållplatser.</p>
+                  <p className="text-muted-foreground text-sm">{t("Inga favoriter ännu. Sök och spara hållplatser.")}</p>
                 ) : (
                   <div className="flex gap-2 overflow-x-auto p-1 lg:flex-col lg:overflow-visible lg:p-0">
                     {favorites.map((fav) => (
@@ -982,23 +988,23 @@ const Home = () => {
                   <div className="board-title flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div className="flex-1 min-w-[min(10rem,100%)]">
                       <h2 className="font-display text-base sm:text-lg font-bold text-foreground break-words hyphens-auto">
-                        {selectedStop ? selectedStop.name : "Välj en hållplats"}
+                        {selectedStop ? selectedStop.name : t("Välj en hållplats")}
                       </h2>
                       {/* the line keeps its height before the first update, so nothing jumps when data arrives */}
                       {selectedStop && (
-                        <p className="text-xs text-muted-foreground min-h-4">{updatedTime ? `Uppdaterad ${updatedTime}` : "\u00a0"}</p>
+                        <p className="text-xs text-muted-foreground min-h-4">{updatedTime ? t("Uppdaterad {0}", updatedTime) : "\u00a0"}</p>
                       )}
                     </div>
                     {selectedStop && (
                       <div className="ml-auto flex items-center gap-1">
                         <ShowOnMap stop={selectedStop} open={boardMapOpen} onToggle={() => setBoardMapOpen((o) => !o)} />
-                        <button onClick={refreshBoard} className="icon-btn hover:bg-secondary" title="Uppdatera" aria-label="Uppdatera avgångar">
+                        <button onClick={refreshBoard} className="icon-btn hover:bg-secondary" title={t("Uppdatera")} aria-label={t("Uppdatera avgångar")}>
                           <RefreshCw className={`w-4 h-4 text-muted-foreground ${isRefreshing ? "animate-spin" : ""}`} />
                         </button>
                         <button
                           onClick={() => isFavorite(selectedStop.id) ? removeFavorite(selectedStop.id) : addFavorite(selectedStop)}
                           className={`favorite-btn icon-btn hover:bg-secondary ${isFavorite(selectedStop.id) ? "active" : "text-muted-foreground"}`}
-                          aria-label={isFavorite(selectedStop.id) ? "Ta bort " + selectedStop.name + " från favoriter" : "Lägg till " + selectedStop.name + " i favoriter"}
+                          aria-label={t(isFavorite(selectedStop.id) ? "Ta bort {0} från favoriter" : "Lägg till {0} i favoriter", selectedStop.name)}
                           data-testid="favorite-toggle-button"
                         >
                           <Star className="w-4 h-4" fill={isFavorite(selectedStop.id) ? "currentColor" : "none"} />
@@ -1031,7 +1037,7 @@ const Home = () => {
                                 ? "bg-primary text-primary-foreground border-primary"
                                 : "bg-transparent text-foreground/80 border-border hover:border-foreground/30 hover:text-foreground"
                             }`}
-                            aria-label={`${mode.label}, ${count} avgångar`}
+                            aria-label={t("{0}, {1} avgångar", mode.label, count)}
                             aria-pressed={isActive}
                             data-testid={`filter-${mode.key.toLowerCase()}`}
                           >
@@ -1047,7 +1053,7 @@ const Home = () => {
 
                 {boardError && departures.length > 0 && (
                   <p className="p-3 text-sm text-danger border-b border-border" role="alert">
-                    Kunde inte uppdatera. Visar avgångar från {updatedTime}.
+                    {t("Kunde inte uppdatera. Visar avgångar från {0}.", updatedTime)}
                   </p>
                 )}
 
@@ -1055,25 +1061,25 @@ const Home = () => {
                   {!selectedStop ? (
                     <div className="p-8 text-center">
                       <Search className="w-12 h-12 text-muted-foreground mx-auto mb-4" aria-hidden="true" />
-                      <p className="text-muted-foreground">Sök efter en hållplats för att se avgångar</p>
+                      <p className="text-muted-foreground">{t("Sök efter en hållplats för att se avgångar")}</p>
                     </div>
                   ) : isLoadingDepartures ? (
-                    <div aria-label="Hämtar avgångar" role="status">{[...Array(5)].map((_, i) => <DepartureSkeleton key={i} />)}</div>
+                    <div aria-label={t("Hämtar avgångar")} role="status">{[...Array(5)].map((_, i) => <DepartureSkeleton key={i} />)}</div>
                   ) : boardError && departures.length === 0 ? (
                     <div className="p-8 text-center" role="alert">
                       <AlertTriangle className="w-12 h-12 text-danger mx-auto mb-4" aria-hidden="true" />
-                      <p className="text-foreground/80 mb-4">Kunde inte hämta avgångar. Kontrollera anslutningen.</p>
-                      <Button onClick={refreshBoard} className="h-11">Försök igen</Button>
+                      <p className="text-foreground/80 mb-4">{t("Kunde inte hämta avgångar. Kontrollera anslutningen.")}</p>
+                      <Button onClick={refreshBoard} className="h-11">{t("Försök igen")}</Button>
                     </div>
                   ) : filteredDepartures.length === 0 ? (
                     <div className="p-8 text-center">
                       <Clock className="w-12 h-12 text-muted-foreground mx-auto mb-4" aria-hidden="true" />
                       <p className="text-muted-foreground">
-                        {modeFilter !== "ALL" ? "Inga avgångar med valt trafikslag" : "Inga avgångar den närmaste timmen"}
+                        {modeFilter !== "ALL" ? t("Inga avgångar med valt trafikslag") : t("Inga avgångar den närmaste timmen")}
                       </p>
                       {modeFilter !== "ALL" && (
                         <button onClick={() => setModeFilter("ALL")} className="min-h-11 px-3 text-foreground text-sm underline">
-                          Visa alla
+                          {t("Visa alla")}
                         </button>
                       )}
                     </div>
@@ -1098,14 +1104,14 @@ const Home = () => {
             <div className={`grid gap-6 ${trips.length > 0 ? "grid-cols-1 lg:grid-cols-2" : ""}`}>
               {/* Input Form */}
               <div className="tech-card p-[min(1.5rem,5vw)] sm:p-6">
-                <h2 className="font-display text-lg font-bold text-foreground mb-6">Planera din resa</h2>
+                <h2 className="font-display text-lg font-bold text-foreground mb-6">{t("Planera din resa")}</h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                 <StopField
-                  id="trip-from" label="Från" placeholder="Ange startpunkt..." testId="trip-planner-from-input"
+                  id="trip-from" label={t("Från")} placeholder={t("Ange startpunkt...")} testId="trip-planner-from-input"
                   stop={tripFrom} setStop={setTripFrom} query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch}
                 />
                 <StopField
-                  id="trip-to" label="Till" placeholder="Ange slutpunkt..." testId="trip-planner-to-input"
+                  id="trip-to" label={t("Till")} placeholder={t("Ange slutpunkt...")} testId="trip-planner-to-input"
                   stop={tripTo} setStop={setTripTo} query={tripToQuery} setQuery={setTripToQuery} search={toSearch}
                 />
               </div>
@@ -1113,7 +1119,7 @@ const Home = () => {
               {/* Advanced Options */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                 <div className="space-y-2">
-                  <label htmlFor="trip-date" className="small-label">Datum (valfritt)</label>
+                  <label htmlFor="trip-date" className="small-label">{t("Datum (valfritt)")}</label>
                   <Input
                     id="trip-date"
                     type="date"
@@ -1123,7 +1129,7 @@ const Home = () => {
                   />
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="trip-time" className="small-label">Tid (valfritt)</label>
+                  <label htmlFor="trip-time" className="small-label">{t("Tid (valfritt)")}</label>
                   <Input
                     id="trip-time"
                     type={tripTime ? "time" : "text"}
@@ -1136,22 +1142,22 @@ const Home = () => {
                   />
                 </div>
                 <div className="space-y-2">
-                  <label htmlFor="trip-time-type" className="small-label">Tidstyp</label>
+                  <label htmlFor="trip-time-type" className="small-label">{t("Tidstyp")}</label>
                   <select
                     id="trip-time-type"
                     value={tripTimeType}
                     onChange={(e) => setTripTimeType(e.target.value)}
                     className="w-full bg-secondary border border-border text-foreground h-12 px-3 rounded"
                   >
-                    <option value="departure">Avgång</option>
-                    <option value="arrival">Ankomst</option>
+                    <option value="departure">{t("Avgång")}</option>
+                    <option value="arrival">{t("Ankomst")}</option>
                   </select>
                 </div>
               </div>
 
               {/* Transport Mode Filter */}
               <div className="space-y-2 mb-6" role="group" aria-labelledby="trip-modes-label">
-                <span id="trip-modes-label" className="small-label block">Trafikslag (valfritt)</span>
+                <span id="trip-modes-label" className="small-label block">{t("Trafikslag (valfritt)")}</span>
                 <div className="flex flex-wrap gap-2">
                   {TRANSPORT_MODES.slice(1).map((mode) => (
                     <button
@@ -1181,7 +1187,7 @@ const Home = () => {
                 <Button onClick={handlePlanTrip} disabled={!tripFrom || !tripTo || isLoadingTrips}
                   className="flex-1 md:w-auto h-auto min-h-12 whitespace-normal font-semibold px-4 sm:px-8"
                   data-testid="trip-planner-submit">
-                  {isLoadingTrips ? <><RefreshCw className="w-4 h-4 mr-2 animate-spin" />Söker...</> : <><Search className="w-4 h-4 mr-2" />Sök resa</>}
+                  {isLoadingTrips ? <><RefreshCw className="w-4 h-4 mr-2 animate-spin" />{t("Söker...")}</> : <><Search className="w-4 h-4 mr-2" />{t("Sök resa")}</>}
                 </Button>
                 <Button 
                   onClick={() => {
@@ -1193,12 +1199,12 @@ const Home = () => {
                   variant="outline"
                   className="h-auto min-h-12 whitespace-normal bg-transparent border-border text-muted-foreground hover:text-foreground hover:border-foreground/30 px-4 sm:px-6"
                 >
-                  Rensa filter
+                  {t("Rensa filter")}
                 </Button>
               </div>
               {tripError && (
                 <p className="mt-4 text-sm text-danger" role="alert">
-                  Kunde inte söka resan just nu. Försök igen om en stund.
+                  {t("Kunde inte söka resan just nu. Försök igen om en stund.")}
                 </p>
               )}
             </div>
@@ -1207,7 +1213,7 @@ const Home = () => {
             {trips.length > 0 && (
               <div className="tech-card">
                 <div className="p-4 border-b border-border">
-                  <h3 className="font-display font-bold text-foreground">Resealternativ</h3>
+                  <h3 className="font-display font-bold text-foreground">{t("Resealternativ")}</h3>
                   <p className="mt-1 text-sm text-muted-foreground">{tripFrom?.name} → {tripTo?.name}</p>
                 </div>
                 <div className="divide-y divide-border">
@@ -1222,11 +1228,11 @@ const Home = () => {
                         <span className="flex flex-wrap items-center justify-between gap-2 mb-3">
                           <span className="flex flex-wrap items-center gap-3">
                             <span className="time-display text-xl text-foreground">{trip.departure_time}</span>
-                            <ArrowRight className="w-4 h-4 text-muted-foreground" aria-label="till" />
+                            <ArrowRight className="w-4 h-4 text-muted-foreground" aria-label={t("till")} />
                             <span className="time-display text-xl text-foreground">{trip.arrival_time}</span>
                           </span>
                           <span className="flex items-center gap-2 text-xs text-foreground/80">
-                            {trip.interchanges > 0 && <span>{trip.interchanges} {trip.interchanges === 1 ? "byte" : "byten"}</span>}
+                            {trip.interchanges > 0 && <span>{t(trip.interchanges === 1 ? "{0} byte" : "{0} byten", trip.interchanges)}</span>}
                             <span>{trip.total_duration} min</span>
                             <ChevronDown className={`w-4 h-4 ${selectedTrip === ti ? "rotate-180" : ""}`} aria-hidden="true" />
                           </span>
@@ -1240,7 +1246,7 @@ const Home = () => {
                               ) : (
                                 <span className="line-badge line-badge-walk flex items-center gap-1">
                                   <Footprints className="w-3 h-3" aria-hidden="true" />
-                                  Gång
+                                  {t("Gång")}
                                 </span>
                               )}
                             </span>
@@ -1288,15 +1294,15 @@ const Home = () => {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h2 className="font-display text-lg font-bold text-foreground flex items-center gap-2">
                   <LocateFixed className="w-5 h-5" />
-                  Hållplatser nära dig
+                  {t("Hållplatser nära dig")}
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
                   {nearbyStops.length > 0 && (
-                    <div className="flex bg-secondary border border-border rounded overflow-hidden" data-testid="nearby-view-toggle" role="group" aria-label="Visningsläge">
+                    <div className="flex bg-secondary border border-border rounded overflow-hidden" data-testid="nearby-view-toggle" role="group" aria-label={t("Visningsläge")}>
                       <button 
                         onClick={() => setNearbyView("map")}
                         className={`icon-btn rounded-none transition-colors ${nearbyView === "map" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                        aria-label="Visa karta över närliggande hållplatser"
+                        aria-label={t("Visa karta över närliggande hållplatser")}
                         aria-pressed={nearbyView === "map"}
                       >
                         <MapIcon className="w-4 h-4" />
@@ -1304,7 +1310,7 @@ const Home = () => {
                       <button 
                         onClick={() => setNearbyView("list")}
                         className={`icon-btn rounded-none transition-colors ${nearbyView === "list" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                        aria-label="Visa lista över närliggande hållplatser"
+                        aria-label={t("Visa lista över närliggande hållplatser")}
                         aria-pressed={nearbyView === "list"}
                       >
                         <List className="w-4 h-4" />
@@ -1313,7 +1319,7 @@ const Home = () => {
                   )}
                   <Button onClick={handleFetchNearby} disabled={isLoadingNearby}
                     className="h-auto min-h-11 whitespace-normal font-semibold" data-testid="nearby-button">
-                    {isLoadingNearby ? <><RefreshCw className="w-4 h-4 mr-2 animate-spin" />Söker...</> : <><LocateFixed className="w-4 h-4 mr-2" />Hitta nära mig</>}
+                    {isLoadingNearby ? <><RefreshCw className="w-4 h-4 mr-2 animate-spin" />{t("Söker...")}</> : <><LocateFixed className="w-4 h-4 mr-2" />{t("Hitta nära mig")}</>}
                   </Button>
                 </div>
               </div>
@@ -1326,14 +1332,14 @@ const Home = () => {
 
               {nearbyStops.length === 0 && !isLoadingNearby && (
                 <p className="text-muted-foreground text-sm">
-                  Tryck på "Hitta nära mig" för att visa hållplatser inom 1 km.
+                  {t('Tryck på "Hitta nära mig" för att visa hållplatser inom 1 km.')}
                 </p>
               )}
 
               {/* Map View */}
               {nearbyStops.length > 0 && nearbyView === "map" && userLocation && (
                 <div className="rounded-lg overflow-hidden border border-border mb-4" style={{ height: "400px" }} data-testid="nearby-map">
-                  <MapBox label="Karta över hållplatser i närheten">
+                  <MapBox label={t("Karta över hållplatser i närheten")}>
                     <NearbyMap
                       userLocation={userLocation}
                       stops={nearbyStops}
@@ -1376,7 +1382,7 @@ const Home = () => {
               <div className="tech-card p-[min(1.5rem,5vw)] sm:p-6">
                 <h3 className="font-display text-lg font-bold text-foreground mb-4 flex items-center gap-2">
                   <Bell className="w-5 h-5 text-highlight" />
-                  Aktiva bevakningar
+                  {t("Aktiva bevakningar")}
                 </h3>
                 <div className="space-y-2">
                   {alerts.map((alert) => (
@@ -1389,7 +1395,7 @@ const Home = () => {
                         </div>
                       </div>
                       <button onClick={() => removeAlert(alert.key)}
-                        aria-label={`Ta bort bevakning för linje ${alert.line} mot ${alert.destination}`}
+                        aria-label={t("Ta bort bevakning för linje {0} mot {1}", alert.line, alert.destination)}
                         className="icon-btn text-muted-foreground hover:text-danger transition-colors" data-testid="remove-alert-btn">
                         <X className="w-4 h-4" />
                       </button>

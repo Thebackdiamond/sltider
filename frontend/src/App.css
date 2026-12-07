@@ -1,49 +1,18 @@
-/* Stockholm Transit Search - Terminal Theme */
+/* SL Sök */
 
-/* Glassmorphism header */
-.glass-header {
-    @apply relative z-50 backdrop-blur-2xl border-b;
-    background: hsl(var(--background) / 0.85);
-    border-color: hsl(var(--foreground) / 0.1);
+/* Black top bar, always dark */
+.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: hsl(var(--topbar));
 }
 
-@media (min-height: 40em) {
-    .glass-header {
-        position: sticky;
-        top: 0;
-    }
-
-    /* keep focused controls out from under the sticky header */
-    /* on main only: padding the whole page also moves it when the header itself takes focus */
-    main * {
-        scroll-margin-top: 12rem;
-    }
-}
+/* the search dropdown must stay above the maps, whose panes carry their own z-index */
+.leaflet-container { isolation: isolate; }
 
 /* Short, wide screens (phones in landscape): spend width to save height */
 @media (max-height: 40em) and (min-width: 35em) {
-    .header-layout {
-        display: flex;
-        align-items: flex-start;
-        gap: 1rem;
-    }
-
-    .glass-header {
-        padding-top: 0.5rem;
-        padding-bottom: 0.5rem;
-    }
-
-    /* line up with the search row, not with the open results */
-    .header-title {
-        min-height: 3.5rem;
-        margin-bottom: 0;
-    }
-
-    .header-search {
-        flex: 1;
-        min-width: 0;
-    }
-
     .app-main {
         padding-top: 0.75rem;
     }
@@ -79,7 +48,7 @@ main :is(h2, h3) {
 
 /* Technical grid card */
 .tech-card {
-    @apply border rounded-none md:rounded-lg shadow-none;
+    @apply border rounded-xl shadow-sm;
     background: hsl(var(--card));
     border-color: hsl(var(--border));
 }
@@ -107,17 +76,17 @@ main :is(h2, h3) {
 
 /* Time display */
 .time-display {
-    @apply font-display font-black tracking-tighter whitespace-nowrap;
+    @apply font-bold tabular-nums tracking-tight whitespace-nowrap;
 }
 
 /* Small label style */
 .small-label {
-    @apply text-xs font-bold uppercase tracking-widest break-words text-muted-foreground;
+    @apply text-sm font-medium break-words text-foreground;
 }
 
 /* Transit mode line badges */
 .line-badge {
-    @apply px-2 py-1 text-sm font-bold rounded-sm border min-w-[3rem] text-center font-mono;
+    @apply px-2 py-1 text-sm font-bold rounded-md border min-w-[3rem] text-center;
 }
 
 .line-badge-bus {

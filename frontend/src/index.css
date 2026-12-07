@@ -5,26 +5,28 @@
 @layer base {
     :root {
         color-scheme: dark; /* native controls, scrollbars */
-        --background: 0 0% 4%;
-        --foreground: 0 0% 100%;
-        --card: 0 0% 8%;
-        --card-foreground: 0 0% 100%;
-        --popover: 0 0% 8%;
-        --popover-foreground: 0 0% 100%;
-        --primary: 0 0% 100%;
-        --primary-foreground: 0 0% 4%;
-        --secondary: 0 0% 10%;
-        --secondary-foreground: 0 0% 100%;
-        --muted: 0 0% 15%;
-        --muted-foreground: 0 0% 64%;
-        --accent: 0 0% 15%;
-        --accent-foreground: 0 0% 100%;
+        --background: 222 30% 7%;
+        --background-top: 222 40% 11%;
+        --topbar: 222 40% 4%;
+        --foreground: 210 40% 98%;
+        --card: 222 26% 11%;
+        --card-foreground: 210 40% 98%;
+        --popover: 222 26% 11%;
+        --popover-foreground: 210 40% 98%;
+        --primary: 217 91% 60%;
+        --primary-foreground: 0 0% 100%;
+        --secondary: 222 22% 15%;
+        --secondary-foreground: 210 40% 98%;
+        --muted: 222 20% 18%;
+        --muted-foreground: 215 16% 65%;
+        --accent: 222 20% 18%;
+        --accent-foreground: 210 40% 98%;
         --destructive: 0 84% 60%;
         --destructive-foreground: 0 0% 100%;
-        --border: 0 0% 15%;
-        --input: 0 0% 15%;
-        --ring: 0 0% 100%;
-        --radius: 0.25rem;
+        --border: 222 20% 20%;
+        --input: 222 20% 20%;
+        --ring: 217 91% 60%;
+        --radius: 0.75rem;
         
         /* Status */
         --danger: 0 91% 71%;
@@ -54,23 +56,25 @@
 @layer base {
     :root.light {
         color-scheme: light;
-        --background: 0 0% 98%;
-        --foreground: 0 0% 6%;
+        --background: 210 60% 97%;
+        --background-top: 205 90% 88%;
+        --topbar: 0 0% 0%;
+        --foreground: 222 47% 12%;
         --card: 0 0% 100%;
-        --card-foreground: 0 0% 6%;
+        --card-foreground: 222 47% 12%;
         --popover: 0 0% 100%;
-        --popover-foreground: 0 0% 6%;
-        --primary: 0 0% 8%;
+        --popover-foreground: 222 47% 12%;
+        --primary: 215 87% 34%;
         --primary-foreground: 0 0% 100%;
-        --secondary: 0 0% 95%;
-        --secondary-foreground: 0 0% 6%;
-        --muted: 0 0% 92%;
-        --muted-foreground: 0 0% 38%;
-        --accent: 0 0% 92%;
-        --accent-foreground: 0 0% 6%;
-        --border: 0 0% 87%;
-        --input: 0 0% 87%;
-        --ring: 0 0% 8%;
+        --secondary: 210 40% 96%;
+        --secondary-foreground: 222 47% 12%;
+        --muted: 210 35% 93%;
+        --muted-foreground: 215 19% 36%;
+        --accent: 210 35% 93%;
+        --accent-foreground: 222 47% 12%;
+        --border: 214 30% 86%;
+        --input: 214 30% 86%;
+        --ring: 215 87% 34%;
 
         --danger: 0 72% 45%;
         --highlight: 38 92% 32%;
@@ -95,7 +99,9 @@
     
     body {
         @apply bg-background text-foreground antialiased;
-        font-family: 'IBM Plex Sans', sans-serif;
+        font-family: 'Inter', sans-serif;
+        background-image: linear-gradient(180deg, hsl(var(--background-top)), hsl(var(--background)) 30rem);
+        background-repeat: no-repeat;
     }
     
     /* one focus ring for every control; the shadcn components bring their own */
@@ -109,7 +115,7 @@
     }
 
     h1, h2, h3, h4, h5, h6 {
-        font-family: 'Chivo', sans-serif;
+        font-family: 'Inter', sans-serif;
     }
     
     code, .mono {

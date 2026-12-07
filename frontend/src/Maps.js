@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { t } from "@/lib/i18n";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle } from "react-leaflet";
 import L from "leaflet";
 
@@ -115,7 +116,7 @@ export const NearbyMap = ({ userLocation, stops, onSelectStop }) => {
                 className="mt-2 w-full min-h-11 rounded bg-primary text-primary-foreground text-xs font-medium px-3"
                 data-testid="map-popup-departures-btn"
               >
-                Visa avgångar
+                {t("Visa avgångar")}
               </button>
             </div>
           </Popup>

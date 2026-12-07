@@ -5,5 +5,17 @@
       "maxFindings": 5,
       "maxChars": 8000
     }
+  },
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-07T03:58:16.373Z",
+        "reason": "assistant decision, not user confirmed: neutral UI face to match the sllive.se reference the user pointed to; legible tabular numerals for a departure board"
+      }
+    ]
   }
 }

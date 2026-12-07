@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-"SL Sök": a search, departures, trip planner and nearby-stops app for Stockholm public transit (SL). A React frontend talks to a FastAPI backend that proxies the keyless Trafiklab APIs (SL Transport v1 and SL Journey Planner v2). UI text is in Swedish. There is no database; user state lives in `localStorage` (`sl-*` keys). `memory/PRD.md` holds the product requirements and backlog, but check it against the code.
+"SL Sök": a search, departures, trip planner and nearby-stops app for Stockholm public transit (SL). A React frontend talks to a FastAPI backend that proxies the keyless Trafiklab APIs (SL Transport v1 and SL Journey Planner v2). UI text is Swedish in the source and translated to English by `t()` in `frontend/src/lib/i18n.js` (Swedish text is the key; add new strings to its `EN` table; the SV/EN button in the top bar switches and reloads). There is no database; user state lives in `localStorage` (`sl-*` keys). `memory/PRD.md` holds the product requirements and backlog, but check it against the code.
 
 ## Commands
 
