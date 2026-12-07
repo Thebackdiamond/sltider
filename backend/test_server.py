@@ -26,15 +26,30 @@ def test_format_time_converts_any_offset():
     assert server.format_time("2026-07-15T12:00:00+02:00") == "12:00"
 
 
-def test_stale_cache_used_when_sl_is_down():
+def test_stale_cache_used_when_sl_is_down(monkeypatch):
     server._sites_cache.update(data=[{"id": 1}], timestamp=0)  # expired
 
     class Down:
         async def get(self, *a, **k):
             raise server.httpx.ConnectTimeout("down")
 
-    server._client = Down()
+    monkeypatch.setattr(server, "_client", Down())
     assert asyncio.run(server.get_cached_sites()) == [{"id": 1}]
+
+
+def test_failed_refresh_is_not_retried_by_every_caller():
+    cache, calls = {"data": [1], "timestamp": 0}, []
+
+    async def load():
+        calls.append(1)
+        await asyncio.sleep(0.05)
+        raise RuntimeError("down")
+
+    async def many():
+        lock = asyncio.Lock()
+        return await asyncio.gather(*(server.cached(cache, lock, 600, load) for _ in range(5)))
+
+    assert asyncio.run(many()) == [[1]] * 5 and len(calls) == 1
 
 
 def test_hubs_outrank_small_stops():
@@ -43,7 +58,7 @@ def test_hubs_outrank_small_stops():
     assert server.size_boost({"stop_areas": [1] * 11}) == server.size_boost({"stop_areas": [1] * 10})  # capped
 
 
-def test_trip_leg_carries_route_shape():
+def test_trip_leg_carries_route_shape(monkeypatch):
     leg = {
         "origin": {"coord": [59.0, 18.0]}, "destination": {"coord": [59.1, 18.1]},
         "transportation": {"product": {"name": "Tunnelbana"}},
@@ -60,7 +75,7 @@ def test_trip_leg_carries_route_shape():
         async def get(self, *a, **k):
             return Resp()
 
-    server._client = Client()
+    monkeypatch.setattr(server, "_client", Client())
     got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips[0].legs[0]
     assert len(got.path) == 3 and [s.name for s in got.stops] == ["A", "B"]
 
@@ -131,17 +146,42 @@ def test_search_does_not_wait_for_a_cold_stop_list(monkeypatch):
         async def get(self, *a, **k):
             return FakeResponse()
 
-    @server.asynccontextmanager
-    async def fake_http():
-        yield FakeClient()
-
     monkeypatch.setattr(server, "get_cached_sites", slow_sites)
-    monkeypatch.setattr(server, "get_http_client", fake_http)
+    monkeypatch.setattr(server, "_client", FakeClient())
     monkeypatch.setattr(server, "LOCAL_WAIT", 0.05)
     started = time.time()
     results = asyncio.run(server.search_stops("slussen"))
     assert time.time() - started < 2
     assert [r.id for r in results] == ["9192"]
+    assert "slussen" not in server._search_cache  # a degraded answer is not kept
+
+
+def test_search_is_cached_per_query(monkeypatch):
+    calls = []
+
+    async def sites():
+        calls.append(1)
+        return [{"id": 1, "name": "Odenplan", "stop_areas": []}]
+
+    class Down:
+        async def get(self, *a, **k):
+            raise server.httpx.ConnectTimeout("down")
+
+    server._search_cache.clear()
+    monkeypatch.setattr(server, "get_cached_sites", sites)
+    monkeypatch.setattr(server, "_client", Down())
+    first = asyncio.run(server.search_stops("Odenplan"))
+    assert asyncio.run(server.search_stops(" odenplan ")) is first and len(calls) == 1
+    server._search_cache.clear()
+
+
+def test_leg_mode_from_product_name():
+    assert [server.leg_mode(n) for n in ("Tunnelbana", "Buss", "Pendeltåg", "Spårvagn", "Färja", "Roslagsbanan", "")] == [
+        "METRO", "BUS", "TRAIN", "TRAM", "SHIP", "OTHER", "OTHER"]
+
+
+def test_journey_without_legs_is_dropped():
+    assert server.parse_journey({"legs": []}) is None
 
 
 def test_search_query_is_bounded():
@@ -218,11 +258,7 @@ def _fake_departures(monkeypatch):
         async def get(self, *a, **k):
             return FakeResponse()
 
-    @server.asynccontextmanager
-    async def fake_http():
-        yield FakeClient()
-
-    monkeypatch.setattr(server, "get_http_client", fake_http)
+    monkeypatch.setattr(server, "_client", FakeClient())
 
 
 def test_board_is_named_after_the_site_and_keeps_the_line_group(monkeypatch):

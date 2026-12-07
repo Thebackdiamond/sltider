@@ -27,13 +27,13 @@ yarn test --watchAll=false path/to/x.test.js   # single file
 
 Frontend tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has `backend/test_server.py` (pytest, not in requirements.txt). There is no lint script, and ESLint is disabled in `craco.config.js`.
 
-Env vars: `frontend/.env` sets `REACT_APP_BACKEND_URL` (the frontend appends `/api`) and `ENABLE_HEALTH_CHECK` (loads the webpack plugins in `frontend/plugins/health-check/`). `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY`; on Vercel set it as an environment variable.
+Env vars: `frontend/.env.development` sets `REACT_APP_BACKEND_URL` for `yarn start` (the frontend appends `/api`); production builds must get it from the Vercel environment. `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY`; on Vercel set it as an environment variable.
 
 ## Architecture
 
 ### Backend (`backend/server.py`, single file)
 
-All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `lines`, `nearby`, `vehicle`.
+All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `nearby`, `vehicle`.
 
 - The full SL sites list is cached in memory for 10 minutes (`get_cached_sites`), pre-warmed at startup, and used by both search and nearby (haversine distance).
 - Stop search merges three sources: the hand-curated `STATION_DATA` synonym/weight table (scores 2000+, so it outranks everything), `score_match` over the cached sites (with å/ä/ö normalization), and the SL v2 `stop-finder`, which adds locality and `global_id` but is only waited on briefly so a slow response does not block local results.
@@ -57,5 +57,4 @@ Vercel, configured in the root `vercel.json` as two services: the frontend at `/
 
 ## Repository quirks
 
-- Git internals (`HEAD`, `config`, `index`, `hooks/`, `objects/`, `refs/`, `logs/`, `COMMIT_EDITMSG` and related files) are committed at the repo root by mistake. They are not the live repository (that is `.git/`); do not edit or rely on them.
-- The root ignore file is named `gitignore.txt`, so git does not apply it. `.env` files, `__pycache__` are tracked; check what you stage.
+- The root ignore file is named `gitignore.txt`, so git does not apply it. `backend/.env` is tracked; check what you stage.

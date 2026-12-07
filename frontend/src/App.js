@@ -41,6 +41,11 @@ const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 axios.defaults.timeout = 20000;
 
+// Storage can be full or blocked (some private modes): losing a saved item must not crash the page
+const saveLocal = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
+};
+
 const TRANSPORT_MODES = [
   { key: "ALL", label: t("Alla"), icon: null },
   { key: "BUS", label: t("Buss"), icon: Bus, color: "text-transit-bus" },
@@ -74,10 +79,14 @@ const useVehicles = (requests) => {
     const reqs = JSON.parse(key);
     let stale = false;
     let timer;
+    let busy = false; // a request in flight: coming back to the tab must not start a second poll chain
     const load = async () => {
+      if (busy) return;
       if (!document.hidden) {
+        busy = true;
         const res = await Promise.all(reqs.map((params) =>
           params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data).catch(() => null) : null));
+        busy = false;
         if (stale) return;
         const asked = res.filter((_, i) => reqs[i]);
         if (asked.length && asked.every((r) => !r)) {
@@ -99,7 +108,8 @@ const useVehicles = (requests) => {
     load();
     return () => { stale = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [key]);
-  return { ...state, loaded: state.key === key };
+  // the same requests with a shifted expected time keep showing the last answer instead of going back to "looking"
+  return { ...state, loaded: state.key === key || (state.key !== "" && state.vehicles.length === requests.length) };
 };
 
 const VehicleNote = ({ children }) => <p className="text-xs text-muted-foreground py-2" role="status">{children}</p>;
@@ -347,23 +357,19 @@ const useFavorites = () => {
   });
 
   const addFavorite = useCallback((stop) => {
-    setFavorites((prev) => {
-      if (prev.some((f) => f.id === stop.id)) return prev;
-      const updated = [...prev, stop];
-      localStorage.setItem("sl-favorites", JSON.stringify(updated));
-      toast.success(t("{0} tillagd i favoriter", stop.name));
-      return updated;
-    });
-  }, []);
+    if (favorites.some((f) => f.id === stop.id)) return;
+    const updated = [...favorites, stop];
+    setFavorites(updated);
+    saveLocal("sl-favorites", updated);
+    toast.success(t("{0} tillagd i favoriter", stop.name));
+  }, [favorites]);
 
   const removeFavorite = useCallback((stopId) => {
-    setFavorites((prev) => {
-      const updated = prev.filter((f) => f.id !== stopId);
-      localStorage.setItem("sl-favorites", JSON.stringify(updated));
-      toast.info(t("Borttagen från favoriter"));
-      return updated;
-    });
-  }, []);
+    const updated = favorites.filter((f) => f.id !== stopId);
+    setFavorites(updated);
+    saveLocal("sl-favorites", updated);
+    toast.info(t("Borttagen från favoriter"));
+  }, [favorites]);
 
   const isFavorite = useCallback((stopId) => favorites.some((f) => f.id === stopId), [favorites]);
   return { favorites, addFavorite, removeFavorite, isFavorite };
@@ -377,7 +383,7 @@ const useRoutes = () => {
   });
   const save = (next) => {
     const keep = [...next.filter((r) => r.fav), ...next.filter((r) => !r.fav).slice(0, 5)];
-    localStorage.setItem("sl-routes", JSON.stringify(keep));
+    saveLocal("sl-routes", keep);
     setRoutes(keep);
   };
   const slim = ({ id, global_id, name, locality }) => ({ id, global_id, name, locality });
@@ -398,17 +404,14 @@ const useRecentSearches = () => {
   });
 
   const addRecent = useCallback((stop) => {
-    setRecents((prev) => {
-      const filtered = prev.filter((r) => r.id !== stop.id);
-      const updated = [stop, ...filtered].slice(0, 8);
-      localStorage.setItem("sl-recent-searches", JSON.stringify(updated));
-      return updated;
-    });
-  }, []);
+    const updated = [stop, ...recents.filter((r) => r.id !== stop.id)].slice(0, 8);
+    setRecents(updated);
+    saveLocal("sl-recent-searches", updated);
+  }, [recents]);
 
   const clearRecents = useCallback(() => {
-    localStorage.removeItem("sl-recent-searches");
     setRecents([]);
+    saveLocal("sl-recent-searches", []);
   }, []);
 
   return { recents, addRecent, clearRecents };
@@ -516,24 +519,20 @@ const useNotifications = () => {
   }, []);
 
   const addAlert = useCallback((stopId, stopName, line, destination, mode) => {
-    setAlerts((prev) => {
-      const key = `${stopId}-${line}-${destination}`;
-      if (prev.some((a) => a.key === key)) return prev;
-      const updated = [...prev, { key, stopId, stopName, line, destination, mode, createdAt: Date.now() }];
-      localStorage.setItem("sl-alerts", JSON.stringify(updated));
-      toast.success(t("Bevakning på för linje {0} → {1}", line, destination));
-      return updated;
-    });
-  }, []);
+    const key = `${stopId}-${line}-${destination}`;
+    if (alerts.some((a) => a.key === key)) return;
+    const updated = [...alerts, { key, stopId, stopName, line, destination, mode, createdAt: Date.now() }];
+    setAlerts(updated);
+    saveLocal("sl-alerts", updated);
+    toast.success(t("Bevakning på för linje {0} → {1}", line, destination));
+  }, [alerts]);
 
   const removeAlert = useCallback((key) => {
-    setAlerts((prev) => {
-      const updated = prev.filter((a) => a.key !== key);
-      localStorage.setItem("sl-alerts", JSON.stringify(updated));
-      toast.info(t("Bevakning borttagen"));
-      return updated;
-    });
-  }, []);
+    const updated = alerts.filter((a) => a.key !== key);
+    setAlerts(updated);
+    saveLocal("sl-alerts", updated);
+    toast.info(t("Bevakning borttagen"));
+  }, [alerts]);
 
   const hasAlert = useCallback((stopId, line, destination) => {
     const key = `${stopId}-${line}-${destination}`;
@@ -712,7 +711,7 @@ const Home = () => {
   const handleSelectStop = (stop) => {
     stopPicked.current = true;
     setSelectedStop(stop);
-    localStorage.setItem("sl-last-station", JSON.stringify(stop));
+    saveLocal("sl-last-station", stop);
     addRecent(stop);
     setSearchQuery("");
     setSearchOpen(false);

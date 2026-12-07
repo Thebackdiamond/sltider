@@ -11,10 +11,11 @@ import asyncio
 import gzip
 import json
 import math
+from functools import lru_cache
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime
 import httpx
 from zoneinfo import ZoneInfo
 from google.transit import gtfs_realtime_pb2
@@ -149,11 +150,6 @@ _client = httpx.AsyncClient(
 )
 
 
-@asynccontextmanager
-async def get_http_client():
-    yield _client
-
-
 # ── Sites Cache for fast local search ────────────────────────────
 
 _sites_cache = {"data": None, "timestamp": None}
@@ -161,6 +157,9 @@ CACHE_TTL = 600  # 10 minutes
 
 
 _sites_lock = asyncio.Lock()
+
+
+RETRY_AFTER = 30  # seconds before a failed refresh is tried again
 
 
 async def cached(cache, lock, ttl, load):
@@ -180,6 +179,7 @@ async def cached(cache, lock, ttl, load):
         except Exception as exc:
             if cache["data"] is not None:
                 logger.warning(f"Refresh failed, using stale cache: {exc}")
+                cache["timestamp"] = time.time() - ttl + RETRY_AFTER  # the next callers get the old copy at once, not their own 10 s wait
                 return cache["data"]
             if isinstance(exc, HTTPException):
                 raise
@@ -189,8 +189,7 @@ async def cached(cache, lock, ttl, load):
 
 
 async def _load_sites():
-    async with get_http_client() as http:
-        response = await http.get(f"{SL_TRANSPORT_BASE}/sites", params={"expand": "true"})
+    response = await _client.get(f"{SL_TRANSPORT_BASE}/sites", params={"expand": "true"})
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="Failed to fetch stops")
     data = response.json()
@@ -318,12 +317,19 @@ def size_boost(site: dict) -> int:
     return min(len(site.get("stop_areas") or []), 10) * 6
 
 
+@lru_cache(maxsize=20000)
+def _prep(name: str):
+    """Every form of a stop name that score_match compares, built once per name (the stop list is ~7k names, searched on every keystroke)."""
+    n = name.lower().strip()
+    nn = normalize_swedish(n)
+    return n, _strip_all(n), re.split(r'[\s/,()-]+', n), nn, _strip_all(nn), re.split(r'[\s/,()-]+', nn)
+
+
 def score_match(query: str, name: str) -> int:
     """Score a stop name against a query. Higher = better match."""
     q = query.lower().strip()
-    n = name.lower().strip()
     q_stripped = _strip_all(q)
-    n_stripped = _strip_all(n)
+    n, n_stripped, words, nn, nn_stripped, nwords = _prep(name)
 
     # Exact match
     if q == n or q_stripped == n_stripped:
@@ -334,10 +340,8 @@ def score_match(query: str, name: str) -> int:
         return 900
 
     # Word boundary match
-    words = re.split(r'[\s/,()-]+', n)
-    for word in words:
-        if word.startswith(q):
-            return 800
+    if any(word.startswith(q) for word in words):
+        return 800
 
     # Contains
     if q in n or q_stripped in n_stripped:
@@ -345,17 +349,13 @@ def score_match(query: str, name: str) -> int:
 
     # Swedish normalization
     nq = normalize_swedish(q)
-    nn = normalize_swedish(n)
     nq_stripped = _strip_all(nq)
-    nn_stripped = _strip_all(nn)
 
     if nn.startswith(nq) or nn_stripped.startswith(nq_stripped):
         return 700
 
-    nwords = re.split(r'[\s/,()-]+', nn)
-    for word in nwords:
-        if word.startswith(nq):
-            return 650
+    if any(word.startswith(nq) for word in nwords):
+        return 650
 
     if nq in nn or nq_stripped in nn_stripped:
         return 500
@@ -371,11 +371,17 @@ async def root():
 
 
 LOCAL_WAIT = 1.5  # seconds
+SEARCH_TTL = 30  # seconds: the same query is not sent to SL's stop-finder again
+_search_cache: dict = {}  # lowercased query -> (timestamp, results)
 
 
 @api_router.get("/stops/search")
 async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
     """Smart stop search — synonym matching + local cache + v2 stop-finder."""
+    ckey = q.strip().lower()
+    hit = _search_cache.get(ckey)
+    if hit and time.time() - hit[0] < SEARCH_TTL:
+        return hit[1]
     results_map: dict[str, StopSearchResult] = {}
 
     # 0) Check synonym/keyword matches first (instant, in-memory)
@@ -423,41 +429,40 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
     async def v2_search():
         """SL v2 stop-finder for fuzzy matching + global IDs + locality"""
         try:
-            async with get_http_client() as http:
-                response = await http.get(
-                    f"{SL_JOURNEYPLANNER_V2_BASE}/stop-finder",
-                    params={"name_sf": q, "type_sf": "any", "any_obj_filter_sf": 2},
-                    timeout=3.0,
-                )
-                if response.status_code == 200:
-                    data = response.json()
-                    for loc in data.get("locations", []):
-                        global_id = loc.get("id", "")
-                        name = loc.get("disassembledName") or loc.get("name", "")
-                        props = loc.get("properties", {})
-                        short_id = props.get("stopId", "")
-                        if short_id.startswith("18"):
-                            short_id = short_id[2:]
-                        short_id = short_id.lstrip("0") or short_id
-                        coords = loc.get("coord", [None, None])
-                        match_q = loc.get("matchQuality", 0)
-                        locality = props.get("mainLocality") or loc.get("parent", {}).get("name")
+            response = await _client.get(
+                f"{SL_JOURNEYPLANNER_V2_BASE}/stop-finder",
+                params={"name_sf": q, "type_sf": "any", "any_obj_filter_sf": 2},
+                timeout=3.0,
+            )
+            if response.status_code == 200:
+                data = response.json()
+                for loc in data.get("locations", []):
+                    global_id = loc.get("id", "")
+                    name = loc.get("disassembledName") or loc.get("name", "")
+                    props = loc.get("properties", {})
+                    short_id = props.get("stopId", "")
+                    if short_id.startswith("18"):
+                        short_id = short_id[2:]
+                    short_id = short_id.lstrip("0") or short_id
+                    coords = loc.get("coord", [None, None])
+                    match_q = loc.get("matchQuality", 0)
+                    locality = props.get("mainLocality") or loc.get("parent", {}).get("name")
 
-                        if short_id and short_id not in results_map:
-                            results_map[short_id] = StopSearchResult(
-                                id=short_id, name=name, global_id=global_id,
-                                locality=locality, type="STOP",
-                                lat=coords[0] if len(coords) > 0 else None,
-                                lon=coords[1] if len(coords) > 1 else None,
-                                score=match_q,
-                            )
-                        elif short_id and short_id in results_map:
-                            existing = results_map[short_id]
-                            existing.global_id = global_id
-                            if not existing.locality:
-                                existing.locality = locality
-                            if match_q > 0 and existing.score is not None:
-                                existing.score = max(existing.score, match_q)
+                    if short_id and short_id not in results_map:
+                        results_map[short_id] = StopSearchResult(
+                            id=short_id, name=name, global_id=global_id,
+                            locality=locality, type="STOP",
+                            lat=coords[0] if len(coords) > 0 else None,
+                            lon=coords[1] if len(coords) > 1 else None,
+                            score=match_q,
+                        )
+                    elif short_id and short_id in results_map:
+                        existing = results_map[short_id]
+                        existing.global_id = global_id
+                        if not existing.locality:
+                            existing.locality = locality
+                        if match_q > 0 and existing.score is not None:
+                            existing.score = max(existing.score, match_q)
         except Exception as exc:
             logger.warning(f"V2 stop-finder failed/timed out: {exc}")
 
@@ -485,8 +490,12 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
         except asyncio.TimeoutError:
             pass  # Return local results without v2 enrichment
 
-    results = sorted(results_map.values(), key=lambda r: r.score or 0, reverse=True)
-    return results[:15]
+    results = sorted(results_map.values(), key=lambda r: r.score or 0, reverse=True)[:15]
+    if local_task.done() and v2_task.done():  # an answer without the stop list or the stop-finder is not worth keeping
+        if len(_search_cache) > 500:
+            _search_cache.clear()
+        _search_cache[ckey] = (time.time(), results)
+    return results
 
 
 DEP_TTL = 10  # seconds: every board and alert watching the same stop shares one SL call
@@ -517,63 +526,62 @@ async def get_departures(
 
 async def _fetch_departures(site_id: str, forecast: int):
     try:
-        async with get_http_client() as http:
-            response = await http.get(
-                f"{SL_TRANSPORT_BASE}/sites/{site_id}/departures",
-                params={"forecast": forecast},
-            )
+        response = await _client.get(
+            f"{SL_TRANSPORT_BASE}/sites/{site_id}/departures",
+            params={"forecast": forecast},
+        )
 
-            if response.status_code == 404:
-                raise HTTPException(status_code=404, detail="Stop not found")
+        if response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Stop not found")
 
-            if response.status_code != 200:
-                logger.error(f"SL API error: {response.status_code}")
-                if 400 <= response.status_code < 500:
-                    raise HTTPException(status_code=404, detail="Stop not found or invalid ID")
-                raise HTTPException(status_code=502, detail="Failed to fetch departures")
+        if response.status_code != 200:
+            logger.error(f"SL API error: {response.status_code}")
+            if 400 <= response.status_code < 500:
+                raise HTTPException(status_code=404, detail="Stop not found or invalid ID")
+            raise HTTPException(status_code=502, detail="Failed to fetch departures")
 
-            data = response.json()
-            departures = []
-            raw_departures = data.get("departures", [])
+        data = response.json()
+        departures = []
+        raw_departures = data.get("departures", [])
 
-            site_name = f"Stop {site_id}"
-            if raw_departures and raw_departures[0].get("stop_area"):
-                site_name = raw_departures[0]["stop_area"].get("name", site_name)
-            # a site can hold several named stops (Karlaplan metro + Värtavägen buses): the site's own name, not the first departure's.
-            # Only the list already in memory: the 1.6 MB download must not hold up the board.
-            site_name = next((s["name"] for s in _sites_cache["data"] or [] if str(s.get("id")) == site_id and s.get("name")), site_name)
+        site_name = f"Stop {site_id}"
+        if raw_departures and raw_departures[0].get("stop_area"):
+            site_name = raw_departures[0]["stop_area"].get("name", site_name)
+        # a site can hold several named stops (Karlaplan metro + Värtavägen buses): the site's own name, not the first departure's.
+        # Only the list already in memory: the 1.6 MB download must not hold up the board.
+        site_name = next((s["name"] for s in _sites_cache["data"] or [] if str(s.get("id")) == site_id and s.get("name")), site_name)
 
-            for dep in raw_departures:
-                line_info = dep.get("line", {})
-                transport_mode = line_info.get("transport_mode", "BUS")
-                scheduled = dep.get("scheduled")
-                expected = dep.get("expected")
-                display = dep.get("display", "")
+        for dep in raw_departures:
+            line_info = dep.get("line", {})
+            transport_mode = line_info.get("transport_mode", "BUS")
+            scheduled = dep.get("scheduled")
+            expected = dep.get("expected")
+            display = dep.get("display", "")
 
-                departures.append(
-                    Departure(
-                        line=line_info.get("designation", "?"),
-                        destination=dep.get("destination", "Unknown"),
-                        display_time=display or calculate_display_time(expected or scheduled),
-                        scheduled=scheduled,
-                        expected=expected,
-                        transport_mode=transport_mode,
-                        state=dep.get("state"),
-                        stop_point_id=(dep.get("stop_point") or {}).get("id"),
-                        line_group=line_info.get("group_of_lines"),
-                        deviations=[d.get("message", "") for d in dep.get("deviations", [])]
-                        if dep.get("deviations")
-                        else None,
-                    )
+            departures.append(
+                Departure(
+                    line=line_info.get("designation", "?"),
+                    destination=dep.get("destination", "Unknown"),
+                    display_time=display or calculate_display_time(expected or scheduled),
+                    scheduled=scheduled,
+                    expected=expected,
+                    transport_mode=transport_mode,
+                    state=dep.get("state"),
+                    stop_point_id=(dep.get("stop_point") or {}).get("id"),
+                    line_group=line_info.get("group_of_lines"),
+                    deviations=[d.get("message", "") for d in dep.get("deviations", [])]
+                    if dep.get("deviations")
+                    else None,
                 )
-
-            departures.sort(key=lambda x: x.expected or x.scheduled or "9999")
-
-            return DeparturesResponse(
-                site_id=site_id,
-                site_name=site_name,
-                departures=departures[:30],
             )
+
+        departures.sort(key=lambda x: x.expected or x.scheduled or "9999")
+
+        return DeparturesResponse(
+            site_id=site_id,
+            site_name=site_name,
+            departures=departures[:30],
+        )
 
     except httpx.RequestError as exc:
         logger.error(f"HTTP request error: {exc}")
@@ -611,6 +619,82 @@ def point_coords(point):
     return (coord[0], coord[1]) if len(coord) == 2 else (None, None)
 
 
+def leg_mode(product_name: str) -> str:
+    """Map an SL product name ("Tunnelbana", "Pendeltåg", ...) to a transport mode."""
+    name = product_name.lower()
+    if "tunnelbana" in name:
+        return "METRO"
+    if "buss" in name or "bus" in name:
+        return "BUS"
+    if "tåg" in name:
+        return "TRAIN"
+    if "spårvagn" in name or "tram" in name:
+        return "TRAM"
+    if "båt" in name or "färja" in name:
+        return "SHIP"
+    return "OTHER"
+
+
+def parse_leg(leg: dict) -> TripLeg:
+    origin_data = leg.get("origin", {})
+    dest_data = leg.get("destination", {})
+    transport = leg.get("transportation", {})
+
+    # the parent has the nice stop name
+    origin_parent = origin_data.get("parent", {})
+    dest_parent = dest_data.get("parent", {})
+    origin_name = origin_parent.get("disassembledName") or origin_parent.get("name", origin_data.get("name", "?"))
+    dest_name = dest_parent.get("disassembledName") or dest_parent.get("name", dest_data.get("name", "?"))
+
+    dep_time = origin_data.get("departureTimeEstimated") or origin_data.get("departureTimePlanned", "")
+    arr_time = dest_data.get("arrivalTimeEstimated") or dest_data.get("arrivalTimePlanned", "")
+
+    path = [c for c in leg.get("coords") or [] if len(c) == 2]
+    stops = [
+        LegStop(
+            name=(st.get("parent") or {}).get("disassembledName") or st.get("name", "?"),
+            lat=st["coord"][0],
+            lon=st["coord"][1],
+            platform_id=st.get("id"),
+            time=st.get("departureTimeEstimated") or st.get("departureTimePlanned")
+            or st.get("arrivalTimeEstimated") or st.get("arrivalTimePlanned"),
+        )
+        for st in leg.get("stopSequence") or []
+        if len(st.get("coord") or []) == 2
+    ]
+    origin_lat, origin_lon = point_coords(origin_data)
+    dest_lat, dest_lon = point_coords(dest_data)
+    return TripLeg(
+        origin=origin_name,
+        destination=dest_name,
+        departure_time=format_time(dep_time),
+        arrival_time=format_time(arr_time),
+        duration_minutes=leg.get("duration", 0) // 60,
+        transport_mode=leg_mode((transport.get("product") or {}).get("name", "")),
+        line=transport.get("disassembledName") or transport.get("number", ""),
+        origin_lat=origin_lat,
+        origin_lon=origin_lon,
+        dest_lat=dest_lat,
+        dest_lon=dest_lon,
+        path=path or None,
+        stops=stops or None,
+    )
+
+
+def parse_journey(journey: dict) -> Optional[Trip]:
+    legs = [parse_leg(leg) for leg in journey.get("legs", [])]
+    if not legs:
+        return None
+    total_duration = journey.get("tripRtDuration") or journey.get("tripDuration", 0)
+    return Trip(
+        legs=legs,
+        total_duration=total_duration // 60,
+        departure_time=legs[0].departure_time,
+        arrival_time=legs[-1].arrival_time,
+        interchanges=journey.get("interchanges", 0),
+    )
+
+
 @api_router.get("/trips", response_model=TripPlanResponse)
 async def plan_trip(
     origin_id: str = Query(..., description="Origin stop global ID"),
@@ -622,140 +706,55 @@ async def plan_trip(
 ):
     """Plan a trip using SL Journey Planner v2 with advanced options"""
     try:
-        async with get_http_client() as http:
-            params = {
-                "name_origin": origin_id,
-                "name_destination": dest_id,
-                "type_origin": "any",
-                "type_destination": "any",
-                "calc_number_of_trips": 3,
-                "format": "json",
+        params = {
+            "name_origin": origin_id,
+            "name_destination": dest_id,
+            "type_origin": "any",
+            "type_destination": "any",
+            "calc_number_of_trips": 3,
+            "format": "json",
+        }
+
+        # Add date/time if provided
+        if date:
+            params["date"] = date
+        if time:
+            params["time"] = time
+        if time_type in ["departure", "arrival"]:
+            params["time_type"] = time_type
+
+        # Add transport mode filter if provided
+        if transport_modes:
+            # Map to SL's format
+            mode_map = {
+                "BUS": "bus",
+                "METRO": "metro",
+                "TRAIN": "train",
+                "TRAM": "tram",
+                "SHIP": "ship",
             }
+            modes = [mode_map.get(m.upper(), m.lower()) for m in transport_modes.split(",")]
+            params["transport_modes"] = ",".join(modes)
 
-            # Add date/time if provided
-            if date:
-                params["date"] = date
-            if time:
-                params["time"] = time
-            if time_type in ["departure", "arrival"]:
-                params["time_type"] = time_type
-
-            # Add transport mode filter if provided
-            if transport_modes:
-                # Map to SL's format
-                mode_map = {
-                    "BUS": "bus",
-                    "METRO": "metro",
-                    "TRAIN": "train",
-                    "TRAM": "tram",
-                    "SHIP": "ship",
-                }
-                modes = [mode_map.get(m.upper(), m.lower()) for m in transport_modes.split(",")]
-                params["transport_modes"] = ",".join(modes)
-
-            response = await http.get(
-                f"{SL_JOURNEYPLANNER_V2_BASE}/trips", params=params
-            )
+        response = await _client.get(
+            f"{SL_JOURNEYPLANNER_V2_BASE}/trips", params=params
+        )
             
-            logger.info(f"SL API response status: {response.status_code}")
-            logger.info(f"SL API params: {params}")
+        logger.info(f"SL API response status: {response.status_code}")
+        logger.info(f"SL API params: {params}")
 
-            if response.status_code != 200:
-                logger.error(f"Journey planner error: {response.status_code}")
-                logger.error(f"Response: {response.text}")
-                raise HTTPException(status_code=502, detail="Journey planner error")
+        if response.status_code != 200:
+            logger.error(f"Journey planner error: {response.status_code}")
+            logger.error(f"Response: {response.text}")
+            raise HTTPException(status_code=502, detail="Journey planner error")
 
-            data = response.json()
-            journeys = data.get("journeys", [])
-            logger.info(f"SL API journeys count: {len(journeys)}")
+        data = response.json()
+        journeys = data.get("journeys", [])
+        logger.info(f"SL API journeys count: {len(journeys)}")
             
-            trips = []
+        trips = [trip for trip in map(parse_journey, journeys) if trip]
 
-            for journey in journeys:
-                legs = []
-                for leg in journey.get("legs", []):
-                    origin_data = leg.get("origin", {})
-                    dest_data = leg.get("destination", {})
-                    transport = leg.get("transportation", {})
-                    product = transport.get("product", {})
-
-                    # Get stop names (parent has the nice name)
-                    origin_parent = origin_data.get("parent", {})
-                    dest_parent = dest_data.get("parent", {})
-                    origin_name = origin_parent.get("disassembledName") or origin_parent.get("name", origin_data.get("name", "?"))
-                    dest_name = dest_parent.get("disassembledName") or dest_parent.get("name", dest_data.get("name", "?"))
-
-                    # Get times
-                    dep_time = origin_data.get("departureTimeEstimated") or origin_data.get("departureTimePlanned", "")
-                    arr_time = dest_data.get("arrivalTimeEstimated") or dest_data.get("arrivalTimePlanned", "")
-
-                    # Format times as HH:MM for trip planning
-                    dep_display = format_time(dep_time)
-                    
-                    # Transport mode
-                    product_name = product.get("name", "")
-                    line_name = transport.get("disassembledName") or transport.get("number", "")
-
-                    # Map SL product names to transport modes
-                    if "tunnelbana" in product_name.lower():
-                        mode = "METRO"
-                    elif "buss" in product_name.lower() or "bus" in product_name.lower():
-                        mode = "BUS"
-                    elif "pendeltåg" in product_name.lower() or "tåg" in product_name.lower():
-                        mode = "TRAIN"
-                    elif "spårvagn" in product_name.lower() or "tram" in product_name.lower():
-                        mode = "TRAM"
-                    elif "båt" in product_name.lower() or "färja" in product_name.lower():
-                        mode = "SHIP"
-                    else:
-                        mode = "OTHER"
-
-                    path = [c for c in leg.get("coords") or [] if len(c) == 2]
-                    stops = [
-                        LegStop(
-                            name=(st.get("parent") or {}).get("disassembledName") or st.get("name", "?"),
-                            lat=st["coord"][0],
-                            lon=st["coord"][1],
-                            platform_id=st.get("id"),
-                            time=st.get("departureTimeEstimated") or st.get("departureTimePlanned")
-                            or st.get("arrivalTimeEstimated") or st.get("arrivalTimePlanned"),
-                        )
-                        for st in leg.get("stopSequence") or []
-                        if len(st.get("coord") or []) == 2
-                    ]
-                    origin_lat, origin_lon = point_coords(origin_data)
-                    dest_lat, dest_lon = point_coords(dest_data)
-                    legs.append(
-                        TripLeg(
-                            origin=origin_name,
-                            destination=dest_name,
-                            departure_time=dep_display,
-                            arrival_time=format_time(arr_time),
-                            duration_minutes=leg.get("duration", 0) // 60,
-                            transport_mode=mode,
-                            line=line_name,
-                            origin_lat=origin_lat,
-                            origin_lon=origin_lon,
-                            dest_lat=dest_lat,
-                            dest_lon=dest_lon,
-                            path=path or None,
-                            stops=stops or None,
-                        )
-                    )
-
-                if legs:
-                    total_duration = journey.get("tripRtDuration") or journey.get("tripDuration", 0)
-                    trips.append(
-                        Trip(
-                            legs=legs,
-                            total_duration=total_duration // 60,
-                            departure_time=legs[0].departure_time,
-                            arrival_time=legs[-1].arrival_time,
-                            interchanges=journey.get("interchanges", 0),
-                        )
-                    )
-
-            return TripPlanResponse(trips=trips)
+        return TripPlanResponse(trips=trips)
 
     except httpx.RequestError as exc:
         logger.error(f"HTTP request error: {exc}")
@@ -772,37 +771,6 @@ def format_time(iso_str: str) -> str:
         return iso_str
 
 
-@api_router.get("/lines")
-async def get_lines(
-    transport_mode: Optional[str] = Query(None, description="Filter: BUS, METRO, TRAIN, TRAM")
-):
-    """Get all lines, optionally filtered by transport mode"""
-    try:
-        async with get_http_client() as http:
-            response = await http.get(
-                f"{SL_TRANSPORT_BASE}/lines",
-                params={"transport_authority_id": 1},
-            )
-            if response.status_code != 200:
-                raise HTTPException(status_code=502, detail="Failed to fetch lines")
-
-            data = response.json()
-            lines = data if isinstance(data, list) else data.get("lines", [])
-
-            if transport_mode:
-                lines = [
-                    line
-                    for line in lines
-                    if line.get("transport_mode", "").upper() == transport_mode.upper()
-                ]
-
-            return {"lines": lines[:100]}
-
-    except httpx.RequestError as exc:
-        logger.error(f"HTTP request error: {exc}")
-        raise HTTPException(status_code=502, detail="Failed to connect to SL API")
-
-
 @api_router.get("/nearby")
 async def nearby_stops(
     lat: float = Query(..., description="Latitude"),
@@ -810,8 +778,6 @@ async def nearby_stops(
     radius: int = Query(1000, ge=50, le=5000, description="Radius in meters"),
 ):
     """Find nearby stops using cached sites list and distance calculation"""
-    import math
-
     def haversine(lat1, lon1, lat2, lon2):
         R = 6371000  # Earth radius in meters
         phi1, phi2 = math.radians(lat1), math.radians(lat2)
@@ -868,8 +834,7 @@ _gids_lock = asyncio.Lock()
 
 async def _load_gids():
     """SL stop point id and journey-planner platform id -> the GTFS stop id the feeds use."""
-    async with get_http_client() as http:
-        response = await http.get(f"{SL_TRANSPORT_BASE}/stop-points")
+    response = await _client.get(f"{SL_TRANSPORT_BASE}/stop-points")
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="Failed to fetch stop points")
     points = response.json()
@@ -893,11 +858,10 @@ def _parse_feed(content: bytes):
 
 
 async def _load_realtime():
-    async with get_http_client() as http:
-        responses = await asyncio.gather(
-            *(http.get(f"{RT_BASE}/{name}.pb", params={"key": os.environ["TRAFIKLAB_RT_KEY"]})
-              for name in ("TripUpdates", "VehiclePositions"))
-        )
+    responses = await asyncio.gather(
+        *(_client.get(f"{RT_BASE}/{name}.pb", params={"key": os.environ["TRAFIKLAB_RT_KEY"]})
+          for name in ("TripUpdates", "VehiclePositions"))
+    )
     if any(r.status_code != 200 for r in responses):
         raise HTTPException(status_code=502, detail="Realtime feed error")
     updates, vehicles = (_parse_feed(r.content) for r in responses)

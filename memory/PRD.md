@@ -7,7 +7,7 @@ Build an app that can search buses in Stockholm's länstrafik better than the of
 - **Backend**: FastAPI proxy for Trafiklab APIs (SL Transport v1 + SL Journey Planner v2)
 - **Frontend**: React with Shadcn UI, dark terminal theme
 - **Database**: none (favorites and settings live in localStorage)
-- **APIs**: No API keys required
+- **APIs**: SL Transport and Journey Planner need no key; live vehicle positions (`/vehicle`) need `TRAFIKLAB_RT_KEY` in `backend/.env.local`
 
 ## Core Requirements
 - Fast station search with autocomplete (better than native SL app)
