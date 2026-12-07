@@ -36,7 +36,9 @@ const vehicleIcon = (bearing) =>
   });
 
 const Vehicle = ({ vehicle }) => (
-  <Marker position={[vehicle.lat, vehicle.lon]} icon={vehicleIcon(vehicle.bearing)} zIndexOffset={1000} title="Fordon" />
+  <Marker position={[vehicle.lat, vehicle.lon]} icon={vehicleIcon(vehicle.bearing)} zIndexOffset={1000} title="Fordon">
+    {vehicle.label && <Tooltip permanent direction="top" offset={[0, -14]}>{vehicle.label}</Tooltip>}
+  </Marker>
 );
 
 export const TripMap = ({ legs, vehicles = [] }) => {
@@ -136,13 +138,12 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
-// A departure's vehicle, the stops it has ahead and the board's own stop. Rail follows the real track (`path`);
-// without one the line goes straight from stop to stop
-export const VehicleMap = ({ vehicle, route, path, mode, stop }) => {
-  const here = vehicle && [vehicle.lat, vehicle.lon];
+// The vehicles of a line and direction (each labelled with its time to the station), the stops the first one has ahead
+// and the board's own stop. Rail follows the real track (`path`); without one the line goes straight from stop to stop
+export const VehicleMap = ({ vehicles, route, path, mode, stop }) => {
   const line = path || (route ? route.map((p) => [p.lat, p.lon]) : []);
   const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
-  const points = [here, ...line, ...(route || []).map((p) => [p.lat, p.lon]), mine].filter(Boolean);
+  const points = [...vehicles.map((v) => [v.lat, v.lon]), ...line, ...(route || []).map((p) => [p.lat, p.lon]), mine].filter(Boolean);
   return (
     <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
       <BaseTiles />
@@ -157,7 +158,7 @@ export const VehicleMap = ({ vehicle, route, path, mode, stop }) => {
           <Tooltip permanent direction="top">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      {vehicle && <Vehicle vehicle={vehicle} />}
+      {vehicles.map((v, i) => <Vehicle key={i} vehicle={v} />)}
     </MapContainer>
   );
 };

@@ -103,21 +103,27 @@ const useVehicles = (requests) => {
 const VehicleNote = ({ children }) => <p className="text-xs text-muted-foreground py-2" role="status">{children}</p>;
 
 // Where the vehicle of one departure is right now
-const VehicleBox = ({ departure, stop }) => {
-  const { vehicles, routes, paths, loaded, configured, failed } = useVehicles([
-    { at: [departure.expected || departure.scheduled], stop_point_id: [departure.stop_point_id], line: departure.line, mode: departure.transport_mode },
-  ]);
-  const vehicle = vehicles[0];
+const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
+
+// `siblings`: the board's other departures of this line and direction; their vehicles are on the map too
+const VehicleBox = ({ departure, siblings, stop }) => {
+  // the clicked departure first: its route and track are the ones drawn
+  const deps = [departure, ...siblings.filter((d) => d !== departure && d.stop_point_id && !isCancelled(d))].slice(0, 5);
+  const { vehicles, routes, paths, loaded, configured, failed } = useVehicles(deps.map((d) => (
+    { at: [d.expected || d.scheduled], stop_point_id: [d.stop_point_id], line: d.line, mode: d.transport_mode }
+  )));
+    // each vehicle is labelled with its time to the station
+  const marks = deps.map((d, i) => vehicles[i] && { ...vehicles[i], label: shownTime(d) }).filter(Boolean);
   const route = routes[0]?.length > 1 ? routes[0] : null;
   if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
   if (!configured) return <VehicleNote>{t("Livepositioner är inte aktiverade.")}</VehicleNote>;
-  if (!vehicle && !route && failed) return <VehicleNote>{t("Kunde inte hämta fordonets position. Försöker igen.")}</VehicleNote>;
-  if (!vehicle && !route) return <VehicleNote>{t("Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.")}</VehicleNote>;
+  if (!marks.length && !route && failed) return <VehicleNote>{t("Kunde inte hämta fordonets position. Försöker igen.")}</VehicleNote>;
+  if (!marks.length && !route) return <VehicleNote>{t("Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.")}</VehicleNote>;
   return (
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
-          <VehicleMap vehicle={vehicle} route={route} path={paths[0]} mode={departure.transport_mode} stop={stop} />
+          <VehicleMap vehicles={marks} route={route} path={paths[0]} mode={departure.transport_mode} stop={stop} />
         </MapBox>
       </div>
       {route && (
@@ -129,7 +135,7 @@ const VehicleBox = ({ departure, stop }) => {
         </details>
       )}
       <VehicleNote>
-        {vehicle ? t("Gul pil: fordonet just nu. ") : t("Fordonets position hittades inte. ")}
+        {marks.length ? t("Gula pilar: fordon på väg mot hållplatsen, med tid kvar. ") : t("Fordonets position hittades inte. ")}
         {route && t("Linjen visar återstående hållplatser. ")}{t("Uppdateras var 15:e sekund.")}
       </VehicleNote>
     </div>
@@ -158,15 +164,19 @@ const TripMapLive = ({ legs }) => {
 };
 
 // Departure row component
-const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
+const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) => {
   const [showVehicle, setShowVehicle] = useState(false);
   const hasDeviation = departure.deviations && departure.deviations.length > 0;
   const cancelled = isCancelled(departure);
+  const canShow = Boolean(departure.stop_point_id) && !cancelled;
   const alertLabel = t(isAlerted ? "Ta bort bevakning för linje {0} mot {1}" : "Bevaka avgång för linje {0} mot {1}", departure.line, departure.destination);
   return (
     <div
-      className="departure-row flex flex-wrap items-center gap-2 sm:gap-4 p-[min(0.75rem,3vw)] sm:p-4 border-b border-border"
+      className={`departure-row flex flex-wrap items-center gap-2 sm:gap-4 p-[min(0.75rem,3vw)] sm:p-4 border-b border-border ${canShow ? "cursor-pointer" : ""}`}
       data-testid="departure-board-row"
+      // the whole card opens the map; the buttons keep their own job, and the map keeps its clicks.
+      // Keyboard and screen readers use the radio button.
+      onClick={(e) => { if (canShow && !e.target.closest("button, [data-vehicle-map]")) setShowVehicle((v) => !v); }}
     >
       <LineBadge line={departure.line} mode={departure.transport_mode} />
       <div className="flex-1 min-w-[6rem]">
@@ -180,7 +190,7 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
         )}
       </div>
       <div className="ml-auto flex items-center gap-1 sm:gap-3">
-        {departure.stop_point_id && !cancelled && (
+        {canShow && (
           <button
             onClick={() => setShowVehicle((v) => !v)}
             className={`icon-btn ${showVehicle ? "text-highlight" : "text-muted-foreground hover:text-foreground"}`}
@@ -204,10 +214,10 @@ const DepartureRow = ({ departure, onToggleAlert, isAlerted, stop }) => {
           </button>
         )}
         <span className={`time-display text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
-          {departure.display_time === "Nu" ? t("Nu") : departure.display_time}
+          {shownTime(departure)}
         </span>
       </div>
-      {showVehicle && <div className="w-full basis-full"><VehicleBox departure={departure} stop={stop} /></div>}
+      {showVehicle && <div className="w-full basis-full cursor-auto" data-vehicle-map><VehicleBox departure={departure} siblings={siblings} stop={stop} /></div>}
     </div>
   );
 };
@@ -1085,6 +1095,7 @@ const Home = () => {
                       <DepartureRow
                         key={`${dep.line}-${dep.destination}-${i}`}
                         departure={dep}
+                        siblings={filteredDepartures.filter((d) => d.line === dep.line && d.destination === dep.destination)}
                         isAlerted={hasAlert(selectedStop.id, dep.line, dep.destination)}
                         onToggleAlert={toggleAlert}
                         stop={selectedStop}
