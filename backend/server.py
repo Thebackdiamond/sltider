@@ -539,11 +539,9 @@ async def _fetch_departures(site_id: str, forecast: int):
             site_name = f"Stop {site_id}"
             if raw_departures and raw_departures[0].get("stop_area"):
                 site_name = raw_departures[0]["stop_area"].get("name", site_name)
-            # a site can hold several named stops (Karlaplan metro + Värtavägen buses): the site's own name, not the first departure's
-            try:
-                site_name = next((s["name"] for s in await get_cached_sites() if str(s.get("id")) == site_id and s.get("name")), site_name)
-            except HTTPException:
-                pass  # the departures matter more than the name
+            # a site can hold several named stops (Karlaplan metro + Värtavägen buses): the site's own name, not the first departure's.
+            # Only the list already in memory: the 1.6 MB download must not hold up the board.
+            site_name = next((s["name"] for s in _sites_cache["data"] or [] if str(s.get("id")) == site_id and s.get("name")), site_name)
 
             for dep in raw_departures:
                 line_info = dep.get("line", {})

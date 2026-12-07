@@ -26,9 +26,6 @@ const MODE_CLASS = { METRO: "metro", BUS: "bus", TRAIN: "train", TRAM: "tram", S
 // Unknown modes (walking, transfers) are drawn dashed and grey
 const legClass = (mode) => `route-leg route-${MODE_CLASS[mode] || "walk"}`;
 
-// A live vehicle: arrow pointing the way it is heading
-// With a line (the departure map): a pin in the colour of the line, its number inside and an arrow orbiting it.
-// Without one (the trip map): the plain yellow arrow.
 // The feed's bearing, or else the way to the next stop ahead (more than 60 m off) when it leaves the bearing out
 const heading = (v) => {
   if (v.bearing) return v.bearing;
@@ -41,6 +38,8 @@ const heading = (v) => {
   return 0;
 };
 
+// A live vehicle. With a line (the departure map): a pin in the colour of the line, its number inside and an arrow
+// orbiting it. Without one (the trip map): the plain yellow arrow.
 const vehicleIcon = (v, selected) => {
   const { bearing, line, tone } = v;
   return line
@@ -169,9 +168,6 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
-// The vehicles of a line and direction (each labelled with its time to the station), the stops the first one has ahead
-// and the board's own stop. Rail follows the real track (`path`); without one the line goes straight from stop to stop
-// Click a vehicle to see its own route. `route`, `path` and `tone` are the clicked departure's, for when it has no vehicle on the map.
 // Chaikin corner cutting: stop-to-stop straight lines become smooth curves
 const smooth = (pts, rounds = 2) => {
   for (let r = 0; r < rounds && pts.length > 2; r++) {
@@ -186,9 +182,13 @@ const smooth = (pts, rounds = 2) => {
   return pts;
 };
 
+// The vehicles of a line and direction (each labelled with its time to the station) and the board's own stop. Rail follows
+// the real track (`path`); without one the line goes straight (smoothed) from stop to stop. Click a vehicle to see its own
+// route. `route`, `path` and `tone` are the clicked departure's, for when it has no vehicle on the map.
 export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, tone: ownTone, stop }) => {
-  const [sel, setSel] = useState(0);
-  const cur = vehicles[sel];
+  // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave
+  const [selId, setSelId] = useState(null);
+  const cur = vehicles.find((v) => v.id === selId) || vehicles[0];
   const route = cur ? cur.route : ownRoute;
   const tone = cur ? cur.tone : ownTone;
   const line = (cur ? cur.path : ownPath) || (route ? smooth(route.map((p) => [p.lat, p.lon])) : []);
@@ -210,7 +210,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, tone: own
           <Tooltip permanent direction="bottom" offset={[0, 8]} className="map-label">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      {vehicles.map((v, i) => <Vehicle key={i} vehicle={v} selected={i === sel} onSelect={() => setSel(i)} />)}
+      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} onSelect={() => setSelId(v.id)} />)}
     </MapContainer>
   );
 };

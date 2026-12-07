@@ -193,3 +193,52 @@ def test_vehicle_answer_carries_the_stop_point_position(monkeypatch):
     monkeypatch.setattr(server, "cached", fake_cached)
     r = TestClient(server.app).get("/api/vehicle", params={"at": "2026-01-15T10:00:00+01:00", "stop_point_id": 10045})
     assert r.json()["stop"] == {"name": "Värtavägen", "lat": 59.34, "lon": 18.1}
+
+
+def _fake_departures(monkeypatch):
+    """SL answers for a site that holds a metro station (Karlaplan) and a bus terminal (Värtavägen)."""
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"departures": [{
+                "line": {"designation": "4", "transport_mode": "BUS", "group_of_lines": "Blåbuss"},
+                "destination": "Radiohuset", "display": "3 min", "scheduled": "2026-01-15T10:00:00",
+                "expected": "2026-01-15T10:00:00", "state": "EXPECTED",
+                "stop_area": {"name": "Karlaplan"}, "stop_point": {"id": 10045}, "deviations": [],
+            }]}
+
+    class FakeClient:
+        async def get(self, *a, **k):
+            return FakeResponse()
+
+    @server.asynccontextmanager
+    async def fake_http():
+        yield FakeClient()
+
+    monkeypatch.setattr(server, "get_http_client", fake_http)
+
+
+def test_board_is_named_after_the_site_and_keeps_the_line_group(monkeypatch):
+    _fake_departures(monkeypatch)
+    monkeypatch.setitem(server._sites_cache, "data", [{"id": 1115, "name": "Värtavägen"}])
+    monkeypatch.setitem(server._sites_cache, "timestamp", time.time())
+    board = asyncio.run(server._fetch_departures("1115", 60))
+    assert board.site_name == "Värtavägen"  # not the first departure's stop area
+    assert board.departures[0].line_group == "Blåbuss"
+
+
+def test_board_does_not_wait_for_a_cold_site_list(monkeypatch):
+    _fake_departures(monkeypatch)
+    monkeypatch.setitem(server._sites_cache, "data", None)
+    monkeypatch.setitem(server._sites_cache, "timestamp", None)
+
+    async def slow_sites():
+        await asyncio.sleep(5)
+        return []
+
+    monkeypatch.setattr(server, "get_cached_sites", slow_sites)
+    started = time.time()
+    board = asyncio.run(server._fetch_departures("1115", 60))
+    assert time.time() - started < 2
+    assert board.site_name == "Karlaplan"  # no site list yet: the old fallback

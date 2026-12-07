@@ -110,8 +110,9 @@ const toneOf = (d) => {
   const c = d.transport_mode === "METRO" ? METRO_LINE_COLOR[d.line] : null;
   if (c) return `metro-${c}`;
   if (d.transport_mode === "BUS" && d.line_group === "Blåbuss") return "bus-blue";
-  if (d.transport_mode === "TRAM" || d.transport_mode === "TRAIN") return RAIL_TONE[d.line] || d.transport_mode.toLowerCase();
-  return (d.transport_mode || "bus").toLowerCase();
+  const mode = String(d.transport_mode || "bus").toLowerCase().replace(/[^a-z]/g, ""); // goes into a class name and HTML
+  if (d.transport_mode === "TRAM" || d.transport_mode === "TRAIN") return RAIL_TONE[d.line] || mode;
+  return mode;
 };
 
 const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
@@ -125,7 +126,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
   )));
     // each vehicle is labelled with its time to the station
   const marks = deps.map((d, i) => vehicles[i] && {
-    ...vehicles[i], label: shownTime(d), line: d.line, tone: toneOf(d), route: routes[i]?.length > 1 ? routes[i] : null, path: paths[i],
+    ...vehicles[i], id: d.scheduled || d.expected, label: shownTime(d), line: d.line, tone: toneOf(d), route: routes[i]?.length > 1 ? routes[i] : null, path: paths[i],
   }).filter(Boolean);
   const route = routes[0]?.length > 1 ? routes[0] : null;
   if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
