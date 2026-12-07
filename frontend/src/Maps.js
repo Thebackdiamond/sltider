@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { t } from "@/lib/i18n";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle } from "react-leaflet";
 import L from "leaflet";
@@ -27,17 +27,32 @@ const MODE_CLASS = { METRO: "metro", BUS: "bus", TRAIN: "train", TRAM: "tram", S
 const legClass = (mode) => `route-leg route-${MODE_CLASS[mode] || "walk"}`;
 
 // A live vehicle: arrow pointing the way it is heading
-const vehicleIcon = (bearing) =>
-  new L.DivIcon({
-    html: `<div class="vehicle-pin"><span style="transform:rotate(${bearing || 0}deg)">▲</span></div>`,
-    iconSize: [30, 30],
-    iconAnchor: [15, 15],
-    className: "",
-  });
+// With a line (the departure map): a pin in the colour of the line, its number inside and an arrow orbiting it.
+// Without one (the trip map): the plain yellow arrow.
+const vehicleIcon = ({ bearing, line, tone }, selected) =>
+  line
+    ? new L.DivIcon({
+        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}"><i class="vpin-dir" style="transform:rotate(${bearing || 0}deg)"></i>${String(line).replace(/[^\w]/g, "")}</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+        className: "",
+      })
+    : new L.DivIcon({
+        html: `<div class="vehicle-pin"><span style="transform:rotate(${bearing || 0}deg)">▲</span></div>`,
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
+        className: "",
+      });
 
-const Vehicle = ({ vehicle }) => (
-  <Marker position={[vehicle.lat, vehicle.lon]} icon={vehicleIcon(vehicle.bearing)} zIndexOffset={1000} title="Fordon">
-    {vehicle.label && <Tooltip permanent direction="top" offset={[0, -14]}>{vehicle.label}</Tooltip>}
+const Vehicle = ({ vehicle, selected, onSelect }) => (
+  <Marker
+    position={[vehicle.lat, vehicle.lon]}
+    icon={vehicleIcon(vehicle, selected)}
+    zIndexOffset={selected ? 1500 : 1000}
+    title={vehicle.line ? `${vehicle.line}` : "Fordon"}
+    eventHandlers={onSelect ? { click: onSelect } : undefined}
+  >
+    {vehicle.label && <Tooltip permanent direction="top" offset={[0, vehicle.line ? -20 : -14]}>{vehicle.label}</Tooltip>}
   </Marker>
 );
 
@@ -140,14 +155,19 @@ export const StopMap = ({ stop }) => (
 
 // The vehicles of a line and direction (each labelled with its time to the station), the stops the first one has ahead
 // and the board's own stop. Rail follows the real track (`path`); without one the line goes straight from stop to stop
-export const VehicleMap = ({ vehicles, route, path, mode, stop }) => {
-  const line = path || (route ? route.map((p) => [p.lat, p.lon]) : []);
+// Click a vehicle to see its own route. `route`, `path` and `tone` are the clicked departure's, for when it has no vehicle on the map.
+export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, tone: ownTone, stop }) => {
+  const [sel, setSel] = useState(0);
+  const cur = vehicles[sel];
+  const route = cur ? cur.route : ownRoute;
+  const tone = cur ? cur.tone : ownTone;
+  const line = (cur ? cur.path : ownPath) || (route ? route.map((p) => [p.lat, p.lon]) : []);
   const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
   const points = [...vehicles.map((v) => [v.lat, v.lon]), ...line, ...(route || []).map((p) => [p.lat, p.lon]), mine].filter(Boolean);
   return (
     <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
       <BaseTiles />
-      {line.length > 1 && <Polyline positions={line} className={legClass(mode)} weight={5} />}
+      {line.length > 1 && <Polyline positions={line} className={`route-leg route-${tone}`} weight={6} />}
       {(route || []).map((p, k) => (
         <CircleMarker key={k} center={[p.lat, p.lon]} radius={3} className="stop-dot stop-dot-mini">
           <Tooltip direction="top">{p.name}</Tooltip>
@@ -158,7 +178,7 @@ export const VehicleMap = ({ vehicles, route, path, mode, stop }) => {
           <Tooltip permanent direction="top">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      {vehicles.map((v, i) => <Vehicle key={i} vehicle={v} />)}
+      {vehicles.map((v, i) => <Vehicle key={i} vehicle={v} selected={i === sel} onSelect={() => setSel(i)} />)}
     </MapContainer>
   );
 };

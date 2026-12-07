@@ -103,6 +103,12 @@ const useVehicles = (requests) => {
 const VehicleNote = ({ children }) => <p className="text-xs text-muted-foreground py-2" role="status">{children}</p>;
 
 // Where the vehicle of one departure is right now
+// the colour class of a line: metro lines have their own, the rest follow the mode
+const toneOf = (d) => {
+  const c = d.transport_mode === "METRO" ? METRO_LINE_COLOR[d.line] : null;
+  return c ? `metro-${c}` : (d.transport_mode || "bus").toLowerCase();
+};
+
 const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
 
 // `siblings`: the board's other departures of this line and direction; their vehicles are on the map too
@@ -113,7 +119,9 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     { at: [d.expected || d.scheduled], stop_point_id: [d.stop_point_id], line: d.line, mode: d.transport_mode }
   )));
     // each vehicle is labelled with its time to the station
-  const marks = deps.map((d, i) => vehicles[i] && { ...vehicles[i], label: shownTime(d) }).filter(Boolean);
+  const marks = deps.map((d, i) => vehicles[i] && {
+    ...vehicles[i], label: shownTime(d), line: d.line, tone: toneOf(d), route: routes[i]?.length > 1 ? routes[i] : null, path: paths[i],
+  }).filter(Boolean);
   const route = routes[0]?.length > 1 ? routes[0] : null;
   if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
   if (!configured) return <VehicleNote>{t("Livepositioner är inte aktiverade.")}</VehicleNote>;
@@ -123,7 +131,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
-          <VehicleMap vehicles={marks} route={route} path={paths[0]} mode={departure.transport_mode} stop={stop} />
+          <VehicleMap vehicles={marks} route={route} path={paths[0]} tone={toneOf(departure)} stop={stop} />
         </MapBox>
       </div>
       {route && (
@@ -135,7 +143,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
         </details>
       )}
       <VehicleNote>
-        {marks.length ? t("Gula pilar: fordon på väg mot hållplatsen, med tid kvar. ") : t("Fordonets position hittades inte. ")}
+        {marks.length ? t("Fordon på väg mot hållplatsen, med tid kvar. Tryck på ett för att se dess linje. ") : t("Fordonets position hittades inte. ")}
         {route && t("Linjen visar återstående hållplatser. ")}{t("Uppdateras var 15:e sekund.")}
       </VehicleNote>
     </div>

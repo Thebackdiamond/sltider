@@ -158,7 +158,9 @@ main :is(h2, h3) {
 
 .route-leg { stroke-linecap: round; stroke-opacity: 0.95; }
 /* strong "-fill" shades: the map is light */
-.route-metro { stroke: hsl(var(--metro-fill)); }
+.route-metro, .route-metro-blue { stroke: hsl(var(--metro-fill)); }
+.route-metro-green { stroke: hsl(var(--metro-green-fill)); }
+.route-metro-red { stroke: hsl(var(--metro-red-fill)); }
 .route-bus { stroke: hsl(var(--bus-fill)); }
 .route-train { stroke: hsl(var(--train-fill)); }
 .route-tram { stroke: hsl(var(--tram-fill)); }
@@ -215,3 +217,41 @@ main :is(h2, h3) {
     line-height: 1;
 }
 .vehicle-pin span { display: block; }
+
+/* Departure map vehicle: pin in the line's colour, number inside, arrow orbiting it towards the heading */
+.vpin {
+    --pin: hsl(var(--bus-fill));
+    position: relative;
+    width: 34px;
+    height: 34px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--pin);
+    color: #fff;
+    border: 2px solid #fff;
+    box-shadow: 0 1px 6px rgb(0 0 0 / 0.45);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+}
+.vpin-dir { position: absolute; inset: -9px; pointer-events: none; }
+.vpin-dir::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    margin-left: -5px;
+    border: 5px solid transparent;
+    border-bottom: 8px solid var(--pin);
+    border-top: 0;
+}
+.vpin-on { box-shadow: 0 0 0 3px hsl(222 47% 12%), 0 2px 10px rgb(0 0 0 / 0.5); transform: scale(1.12); }
+.vpin-bus { --pin: hsl(var(--bus-fill)); }
+.vpin-metro, .vpin-metro-blue { --pin: hsl(var(--metro-fill)); }
+.vpin-metro-green { --pin: hsl(var(--metro-green-fill)); }
+.vpin-metro-red { --pin: hsl(var(--metro-red-fill)); }
+.vpin-train { --pin: hsl(var(--train-fill)); }
+.vpin-tram { --pin: hsl(var(--tram-fill)); color: #1a1a1a; }
+.vpin-ship { --pin: hsl(var(--ship-fill)); }

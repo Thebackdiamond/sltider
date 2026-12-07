@@ -9,7 +9,7 @@ const EN = {
   "Ingen live-position hittades för den här avgången. Fordonet kanske inte har startat ännu.": "No live position found for this departure. The vehicle may not have started yet.",
   "Karta över linje {0} mot {1}": "Map of line {0} towards {1}",
   "Visa hållplatser ({0})": "Show stops ({0})",
-  "Gula pilar: fordon på väg mot hållplatsen, med tid kvar. ": "Yellow arrows: vehicles heading for the stop, with the time left. ",
+  "Fordon på väg mot hållplatsen, med tid kvar. Tryck på ett för att se dess linje. ": "Vehicles heading for the stop, with the time left. Tap one to see its line. ",
   "Fordonets position hittades inte. ": "The vehicle's position wasn't found. ",
   "Linjen visar återstående hållplatser. ": "The line shows the remaining stops. ",
   "Uppdateras var 15:e sekund.": "Updates every 15 seconds.",
