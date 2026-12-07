@@ -810,15 +810,15 @@ const Home = () => {
   };
 
   // Plan trip
-  const handlePlanTrip = async () => {
-    if (!tripFrom || !tripTo) { toast.error(t("Välj både start och mål")); return; }
+  const handlePlanTrip = async (from = tripFrom, to = tripTo) => {
+    if (!from || !to) { toast.error(t("Välj både start och mål")); return; }
     setIsLoadingTrips(true);
     setTrips([]);
     setSelectedTrip(null);
     setTripError(false);
     try {
-      const originId = tripFrom.global_id || tripFrom.id;
-      const destId = tripTo.global_id || tripTo.id;
+      const originId = from.global_id || from.id;
+      const destId = to.global_id || to.id;
       const params = { 
         origin_id: originId, 
         dest_id: destId,
@@ -831,7 +831,7 @@ const Home = () => {
       
       const response = await axios.get(`${API}/trips`, { params });
       setTrips(response.data.trips);
-      addRoute(tripFrom, tripTo);
+      addRoute(from, to);
       if (response.data.trips.length === 0) toast.info(t("Inga resor hittades"));
     } catch (e) {
       setTripError(true);
@@ -1182,7 +1182,7 @@ const Home = () => {
                         return (
                           <li key={r.key} className="flex items-center">
                             <button
-                              onClick={() => { fromPicked.current = true; setTripFrom(r.from); setTripTo(r.to); }}
+                              onClick={() => { fromPicked.current = true; setTripFrom(r.from); setTripTo(r.to); handlePlanTrip(r.from, r.to); }}
                               className="min-h-11 flex-1 min-w-0 truncate rounded px-2 text-left text-sm text-foreground hover:bg-secondary"
                             >{label}</button>
                             <button
@@ -1280,7 +1280,7 @@ const Home = () => {
               </div>
 
               <div className="flex flex-wrap gap-3">
-                <Button onClick={handlePlanTrip} disabled={!tripFrom || !tripTo || isLoadingTrips}
+                <Button onClick={() => handlePlanTrip()} disabled={!tripFrom || !tripTo || isLoadingTrips}
                   className="flex-1 md:w-auto h-auto min-h-12 whitespace-normal font-semibold px-4 sm:px-8"
                   data-testid="trip-planner-submit">
                   {isLoadingTrips ? <><RefreshCw className="w-4 h-4 mr-2 animate-spin" />{t("Söker...")}</> : <><Search className="w-4 h-4 mr-2" />{t("Sök resa")}</>}
