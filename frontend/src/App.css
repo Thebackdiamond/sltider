@@ -1,13 +1,5 @@
 /* SL Sök */
 
-/* Black top bar, always dark */
-.topbar {
-    position: sticky;
-    top: 0;
-    z-index: 50;
-    background: hsl(var(--topbar));
-}
-
 /* the search dropdown must stay above the maps, whose panes carry their own z-index */
 .leaflet-container { isolation: isolate; }
 

@@ -7,7 +7,6 @@
         color-scheme: dark; /* native controls, scrollbars */
         --background: 222 30% 7%;
         --background-top: 222 40% 11%;
-        --topbar: 222 40% 4%;
         --foreground: 210 40% 98%;
         --card: 222 26% 11%;
         --card-foreground: 210 40% 98%;
@@ -58,7 +57,6 @@
         color-scheme: light;
         --background: 210 60% 97%;
         --background-top: 205 90% 88%;
-        --topbar: 0 0% 0%;
         --foreground: 222 47% 12%;
         --card: 0 0% 100%;
         --card-foreground: 222 47% 12%;

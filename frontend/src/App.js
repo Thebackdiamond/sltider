@@ -783,44 +783,41 @@ const Home = () => {
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Top bar */}
-      <header className="topbar px-[min(1rem,4vw)]">
-        <div className="max-w-screen-xl mx-auto h-14 flex items-center gap-3">
-          <Bus className="w-6 h-6 text-white" aria-hidden="true" />
-          <span className="whitespace-nowrap text-lg font-bold text-white tracking-tight">{t("SL Sök")}</span>
-          <div className="ml-auto flex items-center gap-1">
-            {(updatedAt || boardError) && (
-              <div className="flex items-center gap-2 mr-2" role="status">
-                {/* keyed so the dot pulses once per successful update */}
-                <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-white/50" : "live-pulse"} />
-                <span className="text-xs font-semibold text-white/70">{boardError ? t("Ingen kontakt") : "Live"}</span>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={switchLang}
-              aria-label={LANG === "en" ? "Byt till svenska" : "Switch to English"}
-              className="icon-btn w-auto px-2 text-xs font-bold text-white/70 hover:text-white"
-            >
-              {LANG === "en" ? "SV" : "EN"}
-            </button>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={t(light ? "Byt till mörkt läge" : "Byt till ljust läge")}
-              className="icon-btn text-white/70 hover:text-white"
-            >
-              {light ? <Moon className="h-5 w-5" aria-hidden="true" /> : <Sun className="h-5 w-5" aria-hidden="true" />}
-            </button>
-          </div>
-        </div>
-      </header>
-
       {/* Main Content */}
       <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-5 sm:py-8">
         <section className="relative z-20 mb-4 sm:mb-6">
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">{t("Avgångar i realtid")}</h1>
-          <p className="mt-2 max-w-2xl text-muted-foreground">{t("Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.")}</p>
+          <div className="flex items-center gap-3">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
+              <Bus className="h-6 w-6" />
+            </span>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">{t("SL Sök")}</h1>
+            <div className="ml-auto flex items-center gap-1">
+              {(updatedAt || boardError) && (
+                <div className="flex items-center gap-2 mr-2" role="status">
+                  {/* keyed so the dot pulses once per successful update */}
+                  <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-muted-foreground" : "live-pulse"} />
+                  <span className="text-xs font-semibold text-muted-foreground">{boardError ? t("Ingen kontakt") : "Live"}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={switchLang}
+                aria-label={LANG === "en" ? "Byt till svenska" : "Switch to English"}
+                className="icon-btn w-auto px-2 text-xs font-bold text-muted-foreground hover:text-foreground"
+              >
+                {LANG === "en" ? "SV" : "EN"}
+              </button>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={t(light ? "Byt till mörkt läge" : "Byt till ljust läge")}
+                className="icon-btn text-muted-foreground hover:text-foreground"
+              >
+                {light ? <Moon className="h-5 w-5" aria-hidden="true" /> : <Sun className="h-5 w-5" aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+          <p className="mt-3 max-w-2xl text-muted-foreground">{t("Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.")}</p>
           {/* Main Search */}
           <div
             ref={searchRef}

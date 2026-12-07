@@ -57,7 +57,6 @@ const EN = {
   "Välj både start och mål": "Choose both origin and destination",
   "Inga resor hittades": "No journeys found",
   "Ingen kontakt": "No connection",
-  "Avgångar i realtid": "Live departures",
   "Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.": "Search for a station or stop in Stockholm County to see departures, plan journeys and find stops near you.",
   "Sök station eller hållplats": "Search station or stop",
   "Sök hållplats": "Search for a stop",
