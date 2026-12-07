@@ -163,6 +163,7 @@ main :is(h2, h3) {
 }
 
 .route-leg { stroke-linecap: round; stroke-opacity: 0.95; }
+.route-leg.route-past { stroke-opacity: 0.3; } /* the part of the line the vehicle has already been */
 /* strong "-fill" shades: the map is light */
 .route-metro, .route-metro-blue { stroke: hsl(var(--metro-fill)); }
 .route-metro-green { stroke: hsl(var(--metro-green-fill)); }
@@ -181,6 +182,7 @@ main :is(h2, h3) {
     fill-opacity: 1;
 }
 .stop-dot-mini { stroke-width: 1.5; }
+.stop-dot-past { fill-opacity: 0.4; stroke-opacity: 0.4; }
 .stop-dot-start { fill: hsl(var(--background)); stroke: hsl(var(--foreground)); stroke-width: 3; }
 .stop-dot-end { fill: hsl(var(--highlight)); }
 
@@ -236,7 +238,7 @@ main :is(h2, h3) {
     justify-content: center;
     border-radius: 50%;
     background: var(--pin);
-    color: #fff;
+    color: var(--on, #fff);
     border: 2px solid #fff;
     box-shadow: 0 1px 6px rgb(0 0 0 / 0.45);
     font-size: 12px;
@@ -260,7 +262,10 @@ main :is(h2, h3) {
 .vpin-metro-green { --pin: hsl(var(--metro-green-fill)); }
 .vpin-metro-red { --pin: hsl(var(--metro-red-fill)); }
 .vpin-train { --pin: hsl(var(--train-fill)); }
-.vpin-tram { --pin: hsl(var(--tram-fill)); color: #1a1a1a; }
+.vpin-tram { --pin: hsl(var(--tram-fill)); }
+/* white text only where it reaches 4.5:1; the bright SL colours (green, orange, teal, pink, light blue, grey) take dark text */
+.vpin-metro, .vpin-metro-blue, .vpin-metro-green, .vpin-train, .vpin-tram, .vpin-ship,
+.vpin-spar, .vpin-nockeby, .vpin-tvar, .vpin-salt { --on: #111827; }
 .vpin-ship { --pin: hsl(var(--ship-fill)); }
 .vpin-bus-blue { --pin: hsl(var(--bluebus-fill)); }
 
@@ -284,9 +289,9 @@ main :is(h2, h3) {
 .line-badge-roslag, .vpin-roslag, .route-roslag { --tone: var(--tone-roslag); }
 .line-badge-spar, .line-badge-nockeby, .line-badge-liding, .line-badge-tvar, .line-badge-salt, .line-badge-roslag {
     background: hsl(var(--tone) / 0.2);
-    color: color-mix(in srgb, hsl(var(--tone)) 55%, black);
+    color: color-mix(in oklab, hsl(var(--tone)) 55%, black);
     border-color: hsl(var(--tone) / 0.45);
 }
-:root:not(.light) :is(.line-badge-spar, .line-badge-nockeby, .line-badge-liding, .line-badge-tvar, .line-badge-salt, .line-badge-roslag) { color: color-mix(in srgb, hsl(var(--tone)) 65%, white); }
+:root:not(.light) :is(.line-badge-spar, .line-badge-nockeby, .line-badge-liding, .line-badge-tvar, .line-badge-salt, .line-badge-roslag) { color: color-mix(in oklab, hsl(var(--tone)) 65%, white); }
 .vpin-spar, .vpin-nockeby, .vpin-liding, .vpin-tvar, .vpin-salt, .vpin-roslag { --pin: hsl(var(--tone)); }
 .route-spar, .route-nockeby, .route-liding, .route-tvar, .route-salt, .route-roslag { stroke: hsl(var(--tone)); }

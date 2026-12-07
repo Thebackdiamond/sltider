@@ -69,7 +69,7 @@ const LineBadge = ({ line, mode, tone }) => {
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
 const useVehicles = (requests) => {
   const key = JSON.stringify(requests);
-  const [state, setState] = useState({ key: "", vehicles: [], routes: [], paths: [], stops: [], configured: true, failed: false });
+  const [state, setState] = useState({ key: "", vehicles: [], routes: [], paths: [], stops: [], aheads: [], configured: true, failed: false });
   useEffect(() => {
     const reqs = JSON.parse(key);
     let stale = false;
@@ -82,9 +82,9 @@ const useVehicles = (requests) => {
         const asked = res.filter((_, i) => reqs[i]);
         if (asked.length && asked.every((r) => !r)) {
           // the backend did not answer: keep what we showed, and say so
-          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], paths: [], stops: [], configured: true }), failed: true }));
+          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], paths: [], stops: [], aheads: [], configured: true }), failed: true }));
         } else {
-          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null), paths: res.map((r) => r?.path || null), stops: res.map((r) => r?.stop || null),
+          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null), paths: res.map((r) => r?.path || null), stops: res.map((r) => r?.stop || null), aheads: res.map((r) => r?.ahead_path || null),
             configured: res.every((r) => r?.configured !== false), failed: false });
         }
         // the backend says how soon to ask again: slower while the vehicle is far off
@@ -121,12 +121,12 @@ const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
 const VehicleBox = ({ departure, siblings, stop }) => {
   // the clicked departure first: its route and track are the ones drawn
   const deps = [departure, ...siblings.filter((d) => d !== departure && d.stop_point_id && !isCancelled(d))].slice(0, 5);
-  const { vehicles, routes, paths, stops, loaded, configured, failed } = useVehicles(deps.map((d) => (
+  const { vehicles, routes, paths, stops, aheads, loaded, configured, failed } = useVehicles(deps.map((d) => (
     { at: [d.expected || d.scheduled], stop_point_id: [d.stop_point_id], line: d.line, mode: d.transport_mode }
   )));
     // each vehicle is labelled with its time to the station
   const marks = deps.map((d, i) => vehicles[i] && {
-    ...vehicles[i], id: d.scheduled || d.expected, label: shownTime(d), line: d.line, tone: toneOf(d), route: routes[i]?.length > 1 ? routes[i] : null, path: paths[i],
+    ...vehicles[i], id: d.scheduled || d.expected, label: shownTime(d), line: d.line, tone: toneOf(d), route: routes[i]?.length > 1 ? routes[i] : null, path: paths[i], ahead: aheads[i],
   }).filter(Boolean);
   const route = routes[0]?.length > 1 ? routes[0] : null;
   if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
@@ -137,20 +137,20 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
-          <VehicleMap vehicles={marks} route={route} path={paths[0]} tone={toneOf(departure)} stop={stops[0] ? { ...stop, ...stops[0] } : stop} />
+          <VehicleMap vehicles={marks} route={route} path={paths[0]} aheadPath={aheads[0]} tone={toneOf(departure)} stop={stops[0] ? { ...stop, ...stops[0] } : stop} />
         </MapBox>
       </div>
       {route && (
         <details className="text-xs text-muted-foreground">
-          <summary className="min-h-11 flex items-center cursor-pointer">{t("Visa hållplatser ({0})", route.length)}</summary>
+          <summary className="min-h-11 flex items-center cursor-pointer">{t("Visa hållplatser ({0})", route.filter((p) => !p.passed).length)}</summary>
           <ol className="list-decimal pl-6 pb-2 space-y-0.5">
-            {route.map((p, k) => <li key={k}>{p.name}</li>)}
+            {route.filter((p) => !p.passed).map((p, k) => <li key={k}>{p.name}</li>)}
           </ol>
         </details>
       )}
       <VehicleNote>
         {marks.length ? t("Fordon på väg mot hållplatsen, med tid kvar. Tryck på ett för att se dess linje. ") : t("Fordonets position hittades inte. ")}
-        {route && t("Linjen visar återstående hållplatser. ")}{t("Uppdateras var 15:e sekund.")}
+        {route && t("Hela linjen visas, den körda delen blekt. ")}{t("Uppdateras var 15:e sekund.")}
       </VehicleNote>
     </div>
   );
@@ -814,13 +814,13 @@ const Home = () => {
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
               <Bus className="h-6 w-6" />
             </span>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">{t("SL Sök")}</h1>
+            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground whitespace-nowrap">{t("SL Sök")}</h1>
             <div className="ml-auto flex items-center gap-1">
               {(updatedAt || boardError) && (
                 <div className="flex items-center gap-2 mr-2" role="status">
                   {/* keyed so the dot pulses once per successful update */}
                   <div key={updatedAt} className={boardError ? "w-2 h-2 rounded-full bg-muted-foreground" : "live-pulse"} />
-                  <span className="text-xs font-semibold text-muted-foreground">{boardError ? t("Ingen kontakt") : "Live"}</span>
+                  <span className="text-xs font-semibold text-muted-foreground whitespace-nowrap">{boardError ? t("Ingen kontakt") : "Live"}</span>
                 </div>
               )}
               <button
@@ -1064,7 +1064,7 @@ const Home = () => {
                           >
                             {mode.icon && <mode.icon className={`w-3 h-3 ${isActive ? "text-primary-foreground" : mode.color}`} />}
                             {mode.label}
-                            <span className={isActive ? "text-primary-foreground/70" : "text-muted-foreground"}>{count}</span>
+                            <span className={isActive ? "text-primary-foreground" : "text-muted-foreground"}>{count}</span>
                           </button>
                         );
                       })}
@@ -1078,7 +1078,7 @@ const Home = () => {
                   </p>
                 )}
 
-                <div className="lg:max-h-[60vh] lg:overflow-y-auto">
+                <div>
                   {!selectedStop ? (
                     <div className="p-8 text-center">
                       <Search className="w-12 h-12 text-muted-foreground mx-auto mb-4" aria-hidden="true" />

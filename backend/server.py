@@ -998,9 +998,13 @@ def rail_path(line, mode, stops, vehicle=None):
 
 
 def trip_route(realtime, places, trip, now):
-    """The stops a trip still has ahead, as [{name, lat, lon}]. Stops we have no coordinates for are skipped,
-    and so are stops it left more than a minute ago."""
-    return [places[s] for s, ts in realtime["routes"].get(trip, []) if s in places and (not ts or ts > now - 60)]
+    """The whole line of a trip, as [{name, lat, lon, passed}]. Stops we have no coordinates for are skipped.
+    `passed`: the trip left that stop more than a minute ago."""
+    rows = [{**places[s], "passed": bool(ts and ts <= now - 60)} for s, ts in realtime["routes"].get(trip, []) if s in places]
+    last = max((i for i, r in enumerate(rows) if r["passed"]), default=-1)
+    for i in range(last):  # a stop without a time between two passed stops is behind us too
+        rows[i]["passed"] = True
+    return rows
 
 
 @api_router.get("/vehicle")
@@ -1027,14 +1031,17 @@ async def vehicle_position(
     poll = poll_interval(whens, time.time())
 
     def answer(vehicle, route):
-        stops = [[p["lat"], p["lon"]] for p in route or []]
+        coords = lambda ps: [[p["lat"], p["lon"]] for p in ps]
         here = [vehicle["lat"], vehicle["lon"]] if vehicle else None
-        path = rail_path(line, mode, stops, here) if line else None
+        # rail: the part of the track still ahead of the vehicle, and (checked by that) the whole line's track
+        ahead = rail_path(line, mode, coords(p for p in route or [] if not p["passed"]), here) if line else None
+        # shortcut: the line's raw track, so it also runs past the end of a short-turning trip; clip it to the trip if that shows up
+        path = RAIL_LINES[line] if ahead else None
         # the stop point itself (the board's stop is centred on the whole station, which can be a metro hall away from the bus stop)
         stop = all_gids["place"].get(gids.get(ids[0]))
-        return {"vehicle": vehicle, "route": route, "path": path, "stop": stop, "poll": poll, "configured": True}
+        return {"vehicle": vehicle, "route": route, "path": path, "ahead_path": ahead, "stop": stop, "poll": poll, "configured": True}
 
-    route = None  # the first matched trip's remaining stops, even when its vehicle is not reporting
+    route = None  # the first matched trip's line, even when its vehicle is not reporting
     for ident, when in zip(ids, whens):
         trip = match_trip(realtime["stops"], gids.get(ident), when)
         if trip and route is None:

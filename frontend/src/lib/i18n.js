@@ -11,7 +11,7 @@ const EN = {
   "Visa hållplatser ({0})": "Show stops ({0})",
   "Fordon på väg mot hållplatsen, med tid kvar. Tryck på ett för att se dess linje. ": "Vehicles heading for the stop, with the time left. Tap one to see its line. ",
   "Fordonets position hittades inte. ": "The vehicle's position wasn't found. ",
-  "Linjen visar återstående hållplatser. ": "The line shows the remaining stops. ",
+  "Hela linjen visas, den körda delen blekt. ": "The whole line is shown, faded where it has already been. ",
   "Uppdateras var 15:e sekund.": "Updates every 15 seconds.",
   "Karta över resan": "Map of the journey",
   "{0} fordon visas live på kartan": "{0} vehicles shown live on the map",

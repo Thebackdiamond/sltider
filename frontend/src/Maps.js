@@ -30,7 +30,7 @@ const legClass = (mode) => `route-leg route-${MODE_CLASS[mode] || "walk"}`;
 const heading = (v) => {
   if (v.bearing) return v.bearing;
   const kx = Math.cos((v.lat * Math.PI) / 180);
-  for (const p of v.route || []) {
+  for (const p of (v.route || []).filter((q) => !q.passed)) {
     const dx = (p.lon - v.lon) * kx;
     const dy = p.lat - v.lat;
     if (Math.hypot(dx, dy) * 111320 > 60) return (Math.atan2(dx, dy) * 180) / Math.PI;
@@ -81,7 +81,7 @@ export const TripMap = ({ legs, vehicles = [] }) => {
     <MapContainer
       style={{ height: "100%", width: "100%" }}
       {...(points.length ? { bounds: points, boundsOptions: FIT } : { center: STOCKHOLM, zoom: 12 })}
-      scrollWheelZoom={false}
+      scrollWheelZoom={false} dragging={TOUCH_DRAG}
     >
       <BaseTiles />
       {drawn.map((leg, i) => (
@@ -122,6 +122,9 @@ export const TripMap = ({ legs, vehicles = [] }) => {
 
 const RADIUS = 1000; // matches the backend /nearby default
 
+// phones: one finger scrolls the page; pinching still zooms and pans the map
+const TOUCH_DRAG = !L.Browser.mobile;
+
 export const NearbyMap = ({ userLocation, stops, onSelectStop }) => {
   const here = [userLocation.lat, userLocation.lon];
   return (
@@ -130,7 +133,7 @@ export const NearbyMap = ({ userLocation, stops, onSelectStop }) => {
       bounds={L.circle(here, { radius: RADIUS }).getBounds()}
       boundsOptions={FIT}
       style={{ height: "100%", width: "100%" }}
-      scrollWheelZoom={false}
+      scrollWheelZoom={false} dragging={TOUCH_DRAG}
     >
       <BaseTiles />
       <Circle center={here} radius={RADIUS} className="location-ring" fillOpacity={0.05} weight={1} />
@@ -160,7 +163,7 @@ export const NearbyMap = ({ userLocation, stops, onSelectStop }) => {
 
 // One stop on the map: tells apart stops that share a name
 export const StopMap = ({ stop }) => (
-  <MapContainer center={[stop.lat, stop.lon]} zoom={16} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
+  <MapContainer center={[stop.lat, stop.lon]} zoom={16} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false} dragging={TOUCH_DRAG}>
     <BaseTiles />
     <CircleMarker center={[stop.lat, stop.lon]} radius={9} className="stop-dot stop-dot-end">
       <Tooltip permanent direction="top">{stop.name}</Tooltip>
@@ -182,26 +185,34 @@ const smooth = (pts, rounds = 2) => {
   return pts;
 };
 
-// The vehicles of a line and direction (each labelled with its time to the station) and the board's own stop. Rail follows
-// the real track (`path`); without one the line goes straight (smoothed) from stop to stop. Click a vehicle to see its own
-// route. `route`, `path` and `tone` are the clicked departure's, for when it has no vehicle on the map.
-export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, tone: ownTone, stop }) => {
+// The vehicles of a line and direction (each labelled with its time to the station) and the board's own stop. The whole
+// line is drawn, faded where the vehicle has already been. Rail follows the real track (`path`, `aheadPath`); without one
+// the line goes straight (smoothed) from stop to stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
+// `tone` are the clicked departure's, for when it has no vehicle on the map.
+export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop }) => {
   // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave
   const [selId, setSelId] = useState(null);
   const cur = vehicles.find((v) => v.id === selId) || vehicles[0];
   const route = cur ? cur.route : ownRoute;
   const tone = cur ? cur.tone : ownTone;
-  const line = (cur ? cur.path : ownPath) || (route ? smooth(route.map((p) => [p.lat, p.lon])) : []);
+  const xy = (ps) => ps.map((p) => [p.lat, p.lon]);
+  const whole = (cur ? cur.path : ownPath) || (route ? smooth(xy(route)) : []);
+  const ahead = (cur ? cur.ahead : ownAhead) || smooth([...(cur ? [[cur.lat, cur.lon]] : []), ...xy((route || []).filter((p) => !p.passed))]);
   const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
-  // fit the clicked departure's vehicle and the stop; the whole route would zoom out to the end of the line
-  const first = vehicles[0] && [vehicles[0].lat, vehicles[0].lon];
-  const points = [first, mine, ...(first ? [] : (route || []).slice(0, 4).map((p) => [p.lat, p.lon]))].filter(Boolean);
+  // first view: the clicked vehicle, the stop and two stops on each side of it; the whole line would be too wide
+  // (the route stop nearest to the stop, if one is within about 150 m)
+  const gap = (p) => Math.hypot(p.lat - stop.lat, (p.lon - stop.lon) * 0.5); // degrees; a degree of longitude is about half as long at 59°N
+  const at = mine ? (route || []).reduce((best, p, i) => (gap(p) < 0.0015 && (best < 0 || gap(p) < gap(route[best])) ? i : best), -1) : -1;
+  const near = at < 0 ? [] : xy(route.slice(Math.max(0, at - 2), at + 3));
+  const points = [vehicles[0] && [vehicles[0].lat, vehicles[0].lon], mine, ...near].filter(Boolean);
+  if (!points.length) points.push(...xy((route || []).slice(0, 4))); // nothing to centre on: the first stops of the line
   return (
-    <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false}>
+    <MapContainer bounds={points} boundsOptions={{ ...FIT, maxZoom: 15 }} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>
       <BaseTiles />
-      {line.length > 1 && <Polyline positions={line} className={`route-leg route-${tone}`} weight={6} />}
+      {whole.length > 1 && <Polyline positions={whole} className={`route-leg route-past route-${tone}`} weight={6} />}
+      {ahead.length > 1 && <Polyline positions={ahead} className={`route-leg route-${tone}`} weight={6} />}
       {(route || []).map((p, k) => (
-        <CircleMarker key={k} center={[p.lat, p.lon]} radius={2.5} className="stop-dot stop-dot-mini">
+        <CircleMarker key={k} center={[p.lat, p.lon]} radius={2.5} className={`stop-dot stop-dot-mini${p.passed ? " stop-dot-past" : ""}`}>
           <Tooltip direction="top" className="map-label">{p.name}</Tooltip>
         </CircleMarker>
       ))}

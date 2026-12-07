@@ -74,12 +74,18 @@ def test_match_trip():
     assert server.match_trip({"S": [(1000, "a"), (1010, "b")]}, "S", 1005) is None  # too close to call
 
 
-def test_trip_route_skips_unknown_stops():
+def test_trip_route_keeps_the_whole_line_and_marks_passed_stops():
     places = {"A": {"name": "A", "lat": 1, "lon": 2}, "C": {"name": "C", "lat": 3, "lon": 4}}
-    realtime = {"routes": {"t": [("A", 1000), ("B", 1100), ("C", 1200)]}}
-    assert [p["name"] for p in server.trip_route(realtime, places, "t", now=900)] == ["A", "C"]
+    realtime = {"routes": {"t": [("A", 1000), ("B", 1100), ("C", 1200)]}}  # B has no coordinates: skipped
+    flags = lambda now: [(p["name"], p["passed"]) for p in server.trip_route(realtime, places, "t", now=now)]
+    assert flags(900) == [("A", False), ("C", False)]
     assert server.trip_route(realtime, places, "other", now=900) == []
-    assert [p["name"] for p in server.trip_route(realtime, places, "t", now=1100)] == ["C"]  # A is behind us
+    assert flags(1100) == [("A", True), ("C", False)]  # A is behind us: still on the line, but passed
+
+    # a stop without a time between two passed stops is behind us too
+    places["B"] = {"name": "B", "lat": 2, "lon": 3}
+    realtime = {"routes": {"t": [("A", 1000), ("B", 0), ("C", 1200)]}}
+    assert [(p["name"], p["passed"]) for p in server.trip_route(realtime, places, "t", now=1300)] == [("A", True), ("B", True), ("C", True)]
 
 
 def test_poll_interval_slows_down_with_distance():
@@ -242,3 +248,33 @@ def test_board_does_not_wait_for_a_cold_site_list(monkeypatch):
     board = asyncio.run(server._fetch_departures("1115", 60))
     assert time.time() - started < 2
     assert board.site_name == "Karlaplan"  # no site list yet: the old fallback
+
+
+def test_vehicle_sends_the_whole_track_and_the_part_ahead(monkeypatch):
+    from datetime import datetime, timezone
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("TRAFIKLAB_RT_KEY", "x")
+    track = [[59.0, 18.0], [59.0, 18.1], [59.0, 18.2]]
+    monkeypatch.setitem(server.RAIL_LINES, "99", track)
+    place = lambda lon: {"name": f"S{lon}", "lat": 59.0003, "lon": lon}  # a few metres off the track, as real stops are
+    gids = {"point": {7: "G1"}, "platform": {}, "place": {"G0": place(18.0), "G1": place(18.05), "G2": place(18.15)}}
+    due = int(time.time()) + 120
+    realtime = {
+        "stops": {"G1": [(due, "trip")]},
+        "positions": {"trip": {"lat": 59.0, "lon": 18.06, "bearing": 90, "timestamp": time.time()}},
+        "routes": {"trip": [("G0", due - 600), ("G1", due), ("G2", due + 300)]},
+    }
+
+    async def fake_cached(cache, lock, ttl, load):
+        return gids if load is server._load_gids else realtime
+
+    monkeypatch.setattr(server, "cached", fake_cached)
+    client = TestClient(server.app)
+    params = {"at": datetime.fromtimestamp(due, timezone.utc).isoformat(), "stop_point_id": 7, "line": "99", "mode": "METRO"}
+    r = client.get("/api/vehicle", params=params).json()
+    assert [(p["lon"], p["passed"]) for p in r["route"]] == [(18.0, True), (18.05, False), (18.15, False)]
+    assert r["path"] == track  # the whole line, faded on the map
+    assert r["ahead_path"][0][1] == pytest.approx(18.06, abs=1e-3) and r["ahead_path"][-1][1] == pytest.approx(18.15, abs=1e-3)
+    bus = client.get("/api/vehicle", params={**params, "mode": "BUS"}).json()  # buses reuse line numbers: no track
+    assert bus["path"] is None and bus["ahead_path"] is None
