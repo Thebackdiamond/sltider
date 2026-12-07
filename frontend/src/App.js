@@ -18,6 +18,7 @@ import {
   ArrowRight,
   Bus,
   Train,
+  TrainFrontTunnel,
   TramFront,
   Ship,
   RefreshCw,
@@ -49,7 +50,7 @@ const saveLocal = (key, value) => {
 const TRANSPORT_MODES = [
   { key: "ALL", label: t("Alla"), icon: null },
   { key: "BUS", label: t("Buss"), icon: Bus, color: "text-transit-bus" },
-  { key: "METRO", label: t("Tunnelbana"), icon: Train, color: "text-transit-metro" },
+  { key: "METRO", label: t("Tunnelbana"), icon: TrainFrontTunnel, color: "text-transit-metro" },
   { key: "TRAIN", label: t("Pendeltåg"), icon: Train, color: "text-transit-train" },
   { key: "TRAM", label: t("Spårvagn"), icon: TramFront, color: "text-transit-tram" },
   { key: "SHIP", label: t("Båt"), icon: Ship, color: "text-transit-ship" },
@@ -60,11 +61,14 @@ const TRANSPORT_MODES = [
 const RAIL_TONE = { 7: "spar", 12: "nockeby", 21: "liding", 25: "salt", 26: "salt", 27: "roslag", 28: "roslag", 29: "roslag", 30: "tvar", 31: "tvar" };
 const METRO_LINE_COLOR = { 10: "blue", 11: "blue", 13: "red", 14: "red", 17: "green", 18: "green", 19: "green" };
 
-const LineBadge = ({ line, mode, tone }) => {
+// `withIcon`: shows the mode too, where a colour alone is ambiguous (buses and the red metro share a red)
+const LineBadge = ({ line, mode, tone, withIcon }) => {
   const metroColor = mode === "METRO" ? METRO_LINE_COLOR[line] : null;
   const modeClass = tone ? `line-badge-${tone}` : metroColor ? `line-badge-metro-${metroColor}` : `line-badge-${mode?.toLowerCase() || "bus"}`;
+  const m = withIcon && TRANSPORT_MODES.find((x) => x.key === mode && x.icon);
   return (
-    <span className={`line-badge ${modeClass}`} data-testid="line-badge">
+    <span className={`line-badge ${modeClass}${m ? " inline-flex items-center gap-1" : ""}`} data-testid="line-badge">
+      {m && <m.icon className="w-3 h-3" aria-label={m.label} />}
       {line}
     </span>
   );
@@ -180,7 +184,7 @@ const TripMapLive = ({ legs }) => {
   return (
     <>
       <MapBox label={t("Karta över resan")}>
-        <TripMap legs={legs} vehicles={vehicles} />
+        <TripMap legs={legs.map((l) => ({ ...l, tone: toneOf(l) }))} vehicles={vehicles} />
       </MapBox>
       {live > 0 && <span className="sr-only" role="status">{t("{0} fordon visas live på kartan", live)}</span>}
     </>
@@ -1334,7 +1338,7 @@ const Home = () => {
                             <span key={li} className="flex items-center gap-1">
                               {li > 0 && <ArrowRight className="w-3 h-3 text-muted-foreground" aria-hidden="true" />}
                               {leg.line ? (
-                                <LineBadge line={leg.line} mode={leg.transport_mode} />
+                                <LineBadge line={leg.line} mode={leg.transport_mode} tone={toneOf(leg)} withIcon />
                               ) : (
                                 <span className="line-badge line-badge-walk flex items-center gap-1">
                                   <Footprints className="w-3 h-3" aria-hidden="true" />

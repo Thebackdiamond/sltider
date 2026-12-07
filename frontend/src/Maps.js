@@ -24,7 +24,8 @@ const BaseTiles = () => (
 
 const MODE_CLASS = { METRO: "metro", BUS: "bus", TRAIN: "train", TRAM: "tram", SHIP: "ship" };
 // Unknown modes (walking, transfers) are drawn dashed and grey
-const legClass = (mode) => `route-leg route-${MODE_CLASS[mode] || "walk"}`;
+// `tone`: the line's own colour (red metro, blue bus, light rail lines) when the caller knows it
+const legClass = (mode, tone) => `route-leg route-${MODE_CLASS[mode] ? tone || MODE_CLASS[mode] : "walk"}`;
 
 // The feed's bearing, or else the way to the next stop ahead (more than 60 m off) when it leaves the bearing out
 const heading = (v) => {
@@ -88,7 +89,7 @@ export const TripMap = ({ legs, vehicles = [] }) => {
         <Fragment key={i}>
           <Polyline
             positions={shape(leg)}
-            className={legClass(leg.transport_mode)}
+            className={legClass(leg.transport_mode, leg.tone)}
             weight={5}
           />
           {/* every stop the vehicle passes, name on hover */}

@@ -334,3 +334,22 @@ def test_nearby_flags_metro_and_rail_stops(monkeypatch):
     monkeypatch.setattr(server, "cached", fake_cached)
     stops = TestClient(server.app).get("/api/nearby", params={"lat": 59.0, "lon": 18.0}).json()["stops"]
     assert [(s["name"], s["rail"]) for s in stops] == [("Bus stop", False), ("Metro", True)]
+
+
+def test_trip_marks_blue_bus_legs(monkeypatch):
+    legs = [{"transportation": {"product": {"name": "Buss"}, "disassembledName": n}} for n in ("4", "53")]
+
+    class Resp:
+        status_code = 200
+        def __init__(self, body):
+            self.body = body
+        def json(self):
+            return self.body
+
+    class Client:
+        async def get(self, url, *a, **k):
+            return Resp({"journeys": [{"legs": legs}]})
+
+    monkeypatch.setattr(server, "_client", Client())
+    got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips[0].legs
+    assert [l.line_group for l in got] == ["Blåbuss", None]

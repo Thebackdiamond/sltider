@@ -117,6 +117,7 @@ class TripLeg(BaseModel):
     destination: str
     line: Optional[str] = None
     transport_mode: str
+    line_group: Optional[str] = None  # "Blåbuss" for blue buses (BLUE_BUSES)
     departure_time: str
     arrival_time: str
     duration_minutes: int
@@ -199,6 +200,11 @@ async def _load_sites():
 async def get_cached_sites():
     """Get full sites list with caching for instant local search"""
     return await cached(_sites_cache, _sites_lock, CACHE_TTL, _load_sites)
+
+
+# SL's blue bus lines (group_of_lines "Blåbuss" in /v1/lines?transport_authority_id=1, December 2026).
+# Fixed list; backend/tools/check_blue_buses.py (monthly GitHub Action) says when SL changes it.
+BLUE_BUSES = {"1", "2", "3", "4", "5", "6", "172", "173", "175", "176", "177", "178", "179", "471", "474", "670", "676", "677", "873", "875"}
 
 
 # ── Smart search helpers ─────────────────────────────────────────
@@ -753,6 +759,9 @@ async def plan_trip(
         logger.info(f"SL API journeys count: {len(journeys)}")
             
         trips = [trip for trip in map(parse_journey, journeys) if trip]
+        for leg in (leg for trip in trips for leg in trip.legs):
+            if leg.transport_mode == "BUS" and leg.line in BLUE_BUSES:
+                leg.line_group = "Blåbuss"
 
         return TripPlanResponse(trips=trips)
 
