@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import { t } from "@/lib/i18n";
+import { smooth } from "@/lib/smooth";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle } from "react-leaflet";
 import L from "leaflet";
 
@@ -172,23 +173,9 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
-// Chaikin corner cutting: stop-to-stop straight lines become smooth curves
-const smooth = (pts, rounds = 2) => {
-  for (let r = 0; r < rounds && pts.length > 2; r++) {
-    const out = [pts[0]];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [a, b] = [pts[i], pts[i + 1]];
-      out.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
-    }
-    out.push(pts[pts.length - 1]);
-    pts = out;
-  }
-  return pts;
-};
-
 // The vehicles of a line and direction (each labelled with its time to the station) and the board's own stop. The whole
 // line is drawn, faded where the vehicle has already been. Rail follows the real track (`path`, `aheadPath`); without one
-// the line goes straight (smoothed) from stop to stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
+// the line is a smooth curve through every stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
 // `tone` are the clicked departure's, for when it has no vehicle on the map.
 export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop }) => {
   // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave

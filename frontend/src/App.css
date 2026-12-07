@@ -120,7 +120,7 @@ main :is(h2, h3) {
 }
 
 .line-badge-walk {
-    @apply bg-transit-walk/20 text-muted-foreground border-transit-walk/40;
+    @apply bg-transparent text-muted-foreground border-transparent px-0;
 }
 
 /* Favorite button */
