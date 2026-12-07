@@ -822,6 +822,10 @@ async def nearby_stops(
 
     try:
         sites = await get_cached_sites()
+        try:
+            areas = (await cached(_gids_cache, _gids_lock, 86400, _load_gids))["area"]
+        except Exception:  # the rail flag is a bonus: still answer without it
+            areas = {}
         nearby = []
 
         for site in sites:
@@ -840,6 +844,7 @@ async def nearby_stops(
                         "lat": s_lat,
                         "lon": s_lon,
                         "distance": round(dist),
+                        "rail": any(areas.get(a) in ("METROSTN", "RAILWSTN") for a in site.get("stop_areas") or []),
                     }
                 )
 
@@ -871,6 +876,7 @@ async def _load_gids():
     return {
         "point": {p["id"]: str(p["gid"]) for p in points if p.get("gid")},
         "platform": {str(p["pattern_point_gid"]): str(p["gid"]) for p in points if p.get("gid") and p.get("pattern_point_gid")},
+        "area": {p["stop_area"]["id"]: p["stop_area"].get("type") for p in points if p.get("stop_area")},  # stop area id -> METROSTN, RAILWSTN, BUSTERM...
         "place": {
             str(p["gid"]): {"name": (p.get("stop_area") or {}).get("name") or p.get("name", "?"), "lat": p["lat"], "lon": p["lon"]}
             for p in points if p.get("gid") and p.get("lat") and p.get("lon")

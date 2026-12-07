@@ -278,3 +278,23 @@ def test_vehicle_sends_the_whole_track_and_the_part_ahead(monkeypatch):
     assert r["ahead_path"][0][1] == pytest.approx(18.06, abs=1e-3) and r["ahead_path"][-1][1] == pytest.approx(18.15, abs=1e-3)
     bus = client.get("/api/vehicle", params={**params, "mode": "BUS"}).json()  # buses reuse line numbers: no track
     assert bus["path"] is None and bus["ahead_path"] is None
+
+
+def test_nearby_flags_metro_and_rail_stops(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    sites = [
+        {"id": 1, "name": "Bus stop", "lat": 59.0, "lon": 18.0, "stop_areas": [10]},
+        {"id": 2, "name": "Metro", "lat": 59.001, "lon": 18.0, "stop_areas": [20]},
+    ]
+
+    async def fake_sites():
+        return sites
+
+    async def fake_cached(cache, lock, ttl, load):
+        return {"area": {10: "BUSTERM", 20: "METROSTN"}}
+
+    monkeypatch.setattr(server, "get_cached_sites", fake_sites)
+    monkeypatch.setattr(server, "cached", fake_cached)
+    stops = TestClient(server.app).get("/api/nearby", params={"lat": 59.0, "lon": 18.0}).json()["stops"]
+    assert [(s["name"], s["rail"]) for s in stops] == [("Bus stop", False), ("Metro", True)]

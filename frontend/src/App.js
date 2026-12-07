@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useDismiss } from "@/lib/useDismiss";
-import { dueAlerts, isCancelled } from "@/lib/departures";
+import { closestStation, dueAlerts, isCancelled } from "@/lib/departures";
 import { t, LANG, switchLang } from "@/lib/i18n";
 import {
   Search,
@@ -370,6 +370,26 @@ const useFavorites = () => {
 };
 
 // Recent searches hook
+// Journeys searched before: the latest few, plus the ones the user starred
+const useRoutes = () => {
+  const [routes, setRoutes] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("sl-routes") || "[]"); } catch { return []; }
+  });
+  const save = (next) => {
+    const keep = [...next.filter((r) => r.fav), ...next.filter((r) => !r.fav).slice(0, 5)];
+    localStorage.setItem("sl-routes", JSON.stringify(keep));
+    setRoutes(keep);
+  };
+  const slim = ({ id, global_id, name, locality }) => ({ id, global_id, name, locality });
+  const keyOf = (from, to) => `${from.id}-${to.id}`;
+  const addRoute = (from, to) => {
+    const old = routes.find((r) => r.key === keyOf(from, to));
+    save([{ key: keyOf(from, to), from: slim(from), to: slim(to), fav: Boolean(old?.fav) }, ...routes.filter((r) => r !== old)]);
+  };
+  const toggleRoute = (key) => save(routes.map((r) => (r.key === key ? { ...r, fav: !r.fav } : r)));
+  return { routes, addRoute, toggleRoute };
+};
+
 const useRecentSearches = () => {
   const [recents, setRecents] = useState(() => {
     try {
@@ -591,6 +611,7 @@ const Home = () => {
   const [tripTransportModes, setTripTransportModes] = useState([]);
   const [selectedTrip, setSelectedTrip] = useState(null);
   const [tripError, setTripError] = useState(false);
+  const fromPicked = useRef(false); // the start was chosen by hand: stop following the departures stop
 
   // results belong to the stops they were searched for
   useEffect(() => { setTrips([]); setSelectedTrip(null); setTripError(false); }, [tripFrom, tripTo]);
@@ -609,6 +630,7 @@ const Home = () => {
   const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents);
 
   const { favorites, addFavorite, removeFavorite, isFavorite } = useFavorites();
+  const { routes, addRoute, toggleRoute } = useRoutes();
     const { permission: notifPerm, alerts, requestPermission, addAlert, removeAlert, hasAlert } = useNotifications();
 
   // Restore the last station, else T-Centralen
@@ -623,6 +645,25 @@ const Home = () => {
       })
       .catch((e) => console.error("Failed to get default station:", e));
   }, []);
+
+  // Open the closest station (metro and rail first). Not saved: the last station the user picked stays the fallback.
+  const stopPicked = useRef(false);
+  useEffect(() => {
+    navigator.geolocation?.getCurrentPosition(
+      async ({ coords }) => {
+        try {
+          const r = await axios.get(`${API}/nearby`, { params: { lat: coords.latitude, lon: coords.longitude, radius: 1000 } });
+          const near = closestStation(r.data.stops || []);
+          if (near && !stopPicked.current) setSelectedStop(near);
+        } catch { /* keep the restored station */ }
+      },
+      () => {},
+      { timeout: 8000, maximumAge: 60000 }
+    );
+  }, []);
+
+  // The planner starts at the station shown on the departures
+  useEffect(() => { if (selectedStop && !fromPicked.current) setTripFrom(selectedStop); }, [selectedStop]);
 
   // The only place the board is loaded: on stop change, manual refresh and every 15 s
   useEffect(() => {
@@ -669,6 +710,7 @@ const Home = () => {
 
   // Handle stop selection - always go to departures
   const handleSelectStop = (stop) => {
+    stopPicked.current = true;
     setSelectedStop(stop);
     localStorage.setItem("sl-last-station", JSON.stringify(stop));
     addRecent(stop);
@@ -786,6 +828,7 @@ const Home = () => {
       
       const response = await axios.get(`${API}/trips`, { params });
       setTrips(response.data.trips);
+      addRoute(tripFrom, tripTo);
       if (response.data.trips.length === 0) toast.info(t("Inga resor hittades"));
     } catch (e) {
       setTripError(true);
@@ -1123,14 +1166,38 @@ const Home = () => {
 
           {/* ── Trip Planner Tab ── */}
           <TabsContent value="planner" className="space-y-6">
-            <div className={`grid gap-6 ${trips.length > 0 ? "grid-cols-1 lg:grid-cols-2" : ""}`}>
+            <div className={`grid gap-6 ${trips.length > 0 ? "grid-cols-1 lg:grid-cols-2" : "max-w-2xl"}`}>
               {/* Input Form */}
               <div className="tech-card p-[min(1.5rem,5vw)] sm:p-6">
                 <h2 className="font-display text-lg font-bold text-foreground mb-6">{t("Planera din resa")}</h2>
+                {routes.length > 0 && (
+                  <section className="mb-6" aria-labelledby="routes-label">
+                    <h3 id="routes-label" className="small-label mb-2">{t("Sparade och senaste resor")}</h3>
+                    <ul className="space-y-1">
+                      {routes.map((r) => {
+                        const label = `${r.from.name} → ${r.to.name}`;
+                        return (
+                          <li key={r.key} className="flex items-center">
+                            <button
+                              onClick={() => { fromPicked.current = true; setTripFrom(r.from); setTripTo(r.to); }}
+                              className="min-h-11 flex-1 min-w-0 truncate rounded px-2 text-left text-sm text-foreground hover:bg-secondary"
+                            >{label}</button>
+                            <button
+                              onClick={() => toggleRoute(r.key)}
+                              aria-pressed={r.fav}
+                              aria-label={t(r.fav ? "Ta bort sparad resa {0}" : "Spara resan {0}", label)}
+                              className={`favorite-btn icon-btn hover:bg-secondary ${r.fav ? "active" : "text-muted-foreground"}`}
+                            ><Star className="w-4 h-4" fill={r.fav ? "currentColor" : "none"} /></button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                 <StopField
                   id="trip-from" label={t("Från")} placeholder={t("Ange startpunkt...")} testId="trip-planner-from-input"
-                  stop={tripFrom} setStop={setTripFrom} query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch}
+                  stop={tripFrom} setStop={(s) => { fromPicked.current = true; setTripFrom(s); }} query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch}
                 />
                 <StopField
                   id="trip-to" label={t("Till")} placeholder={t("Ange slutpunkt...")} testId="trip-planner-to-input"
@@ -1144,8 +1211,11 @@ const Home = () => {
                   <label htmlFor="trip-date" className="small-label">{t("Datum (valfritt)")}</label>
                   <Input
                     id="trip-date"
-                    type="date"
+                    type={tripDate ? "date" : "text"}
+                    placeholder={t("Idag")}
                     value={tripDate}
+                    onFocus={(e) => { e.target.type = "date"; }}
+                    onBlur={(e) => { if (!tripDate) e.target.type = "text"; }}
                     onChange={(e) => setTripDate(e.target.value)}
                     className="bg-secondary border-border text-foreground h-12"
                   />
@@ -1155,7 +1225,7 @@ const Home = () => {
                   <Input
                     id="trip-time"
                     type={tripTime ? "time" : "text"}
-                    placeholder="HH:MM"
+                    placeholder={t("Nu")}
                     value={tripTime}
                     onFocus={(e) => { e.target.type = "time"; }}
                     onBlur={(e) => { if (!tripTime) e.target.type = "text"; }}
@@ -1176,6 +1246,7 @@ const Home = () => {
                   </select>
                 </div>
               </div>
+              <p className="-mt-3 mb-6 text-xs text-muted-foreground">{t("Tomma fält betyder att resan startar nu.")}</p>
 
               {/* Transport Mode Filter */}
               <div className="space-y-2 mb-6" role="group" aria-labelledby="trip-modes-label">

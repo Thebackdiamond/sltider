@@ -14,3 +14,8 @@ export const dueAlerts = (alerts, stopId, departures, seen) =>
     seen.add(id);
     return true;
   });
+
+// The stop to open first: the nearest one, unless a metro or rail station is not much further away.
+// `stops` is sorted by distance and carries `rail` and `distance` (metres), as /nearby returns it.
+export const closestStation = (stops, extra = 400) =>
+  stops.find((s) => s.rail && s.distance <= stops[0].distance + extra) || stops[0];

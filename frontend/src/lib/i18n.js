@@ -109,6 +109,11 @@ const EN = {
   "Karta över hållplatser i närheten": "Map of nearby stops",
   "Aktiva bevakningar": "Active alerts",
   "Visa avgångar": "Show departures",
+  "Idag": "Today",
+  "Tomma fält betyder att resan startar nu.": "Empty fields mean the journey starts now.",
+  "Sparade och senaste resor": "Saved and recent journeys",
+  "Spara resan {0}": "Save journey {0}",
+  "Ta bort sparad resa {0}": "Remove saved journey {0}",
 };
 
 const saved = (() => { try { return localStorage.getItem("sl-lang"); } catch { return null; } })();
