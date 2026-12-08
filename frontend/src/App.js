@@ -487,6 +487,7 @@ const NearbyMap = lazy(() => import("@/Maps").then((m) => ({ default: m.NearbyMa
 const TripMap = lazy(() => import("@/Maps").then((m) => ({ default: m.TripMap })));
 const VehicleMap = lazy(() => import("@/Maps").then((m) => ({ default: m.VehicleMap })));
 const StopMap = lazy(() => import("@/Maps").then((m) => ({ default: m.StopMap })));
+const LineMap = lazy(() => import("@/Maps").then((m) => ({ default: m.LineMap })));
 
 // Pin button + inline map: stops often share a name, the map shows which one is meant
 const ShowOnMap = ({ stop, open, onToggle }) =>
@@ -537,6 +538,75 @@ const MapBox = ({ label, children }) => (
     </MapErrorBoundary>
   </div>
 );
+
+// A line picked in the search: its current disruptions and, for rail, its track
+const LINE_QUERY = /^\d{1,3}[a-z]?$/i; // what a line number looks like: 4, 14, 42X
+const LinePanel = ({ line, onClose }) => {
+  const [info, setInfo] = useState(null); // null while loading, false on error
+  useEffect(() => {
+    setInfo(null);
+    const abort = new AbortController();
+    axios.get(`${API}/lines/${line.id}`, { signal: abort.signal })
+      .then((r) => setInfo(r.data))
+      .catch(() => { if (!abort.signal.aborted) setInfo(false); });
+    return () => abort.abort();
+  }, [line.id]);
+  // live vehicles, every 15 s while the page is visible
+  const [live, setLive] = useState(null); // null while loading, false on error
+  useEffect(() => {
+    setLive(null);
+    let stale = false;
+    const load = () => !document.hidden && axios.get(`${API}/lines/${line.id}/vehicles`)
+      .then((r) => { if (!stale) setLive(r.data); })
+      .catch(() => { if (!stale) setLive((prev) => prev || false); }); // keep the last positions on a failed refresh
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { stale = true; clearInterval(timer); };
+  }, [line.id]);
+  const tone = toneOf(line);
+  const vehicles = (live?.vehicles || []).map((v) => ({ ...v, line: line.line, tone, path: live.path, ahead: v.ahead_path }));
+  return (
+    <section className="tech-card p-4 space-y-3" aria-label={t("Linje {0}", line.line)} data-testid="line-panel">
+      <div className="flex items-center gap-3">
+        <LineBadge line={line.line} mode={line.transport_mode} tone={toneOf(line)} withIcon />
+        <span className="flex-1 min-w-0 truncate text-sm text-muted-foreground">{line.name || line.group}</span>
+        <button type="button" onClick={onClose} aria-label={t("Stäng")} className="icon-btn text-muted-foreground hover:text-foreground">
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+      {info === null && <p className="text-sm text-muted-foreground" role="status">{t("Laddar...")}</p>}
+      {info === false && <p className="text-sm text-danger" role="alert">{t("Kunde inte hämta linjen just nu.")}</p>}
+      {info && (info.deviations.length ? (
+        <ul>
+          {info.deviations.map((d, i) => (
+            <li key={i} className="text-sm">
+              <details>
+                <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-semibold text-foreground"><AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />{d.header}</summary>
+                <p className="mt-1 whitespace-pre-line text-muted-foreground">{d.details}</p>
+              </details>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-muted-foreground">{t("Inga störningar just nu")}</p>)}
+      {(vehicles.length > 0 || info?.path) && (
+        <div className="h-72 rounded overflow-hidden">
+          <MapBox label={t("Karta över linje {0}", line.line)}>
+            {vehicles.length
+              ? <VehicleMap vehicles={vehicles} path={live.path} tone={tone} fitAll />
+              : <LineMap path={info.path} mode={line.transport_mode} tone={tone} />}
+          </MapBox>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground" role="status">
+        {live === null ? t("Letar efter fordon...")
+          : live === false ? t("Kunde inte hämta fordonens positioner. Försöker igen.")
+          : !live.configured ? t("Livepositioner är inte aktiverade.")
+          : vehicles.length ? t("{0} fordon i trafik. Tryck på ett för att se dess hållplatser. Uppdateras var 15:e sekund.", vehicles.length)
+          : t("Inga fordon på linjen just nu.")}
+      </p>
+    </section>
+  );
+};
 
 // Debounced, abortable stop search; stops the user picked before (`recents`, newest first) come first
 const useStopSearch = (query, recents) => {
@@ -695,6 +765,8 @@ const Home = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [resultMapId, setResultMapId] = useState(null); // search result whose map is open
   const [boardMapOpen, setBoardMapOpen] = useState(false);
+  const [lineHits, setLineHits] = useState([]);
+  const [selectedLine, setSelectedLine] = useState(null);
   const searchRef = useDismiss(useCallback(() => setSearchOpen(false), []));
 
   // Trip planner state
@@ -725,6 +797,16 @@ const Home = () => {
   const [light, toggleTheme] = useTheme();
   const { recents, addRecent, clearRecents } = useRecentSearches();
   const search = useStopSearch(searchQuery, recents);
+  useEffect(() => {
+    setLineHits([]);
+    if (!LINE_QUERY.test(searchQuery.trim())) return;
+    const abort = new AbortController();
+    axios.get(`${API}/lines/search`, { params: { q: searchQuery.trim() }, signal: abort.signal })
+      .then((r) => setLineHits(r.data))
+      .catch(() => {}); // shortcut: a failed line search just shows no lines; stops still work
+    return () => abort.abort();
+  }, [searchQuery]);
+  const pickLine = (line) => { setSelectedLine(line); setSearchQuery(""); setSearchOpen(false); setActiveTab("departures"); };
   const fromSearch = useStopSearch(tripFrom ? "" : tripFromQuery, recents);
   const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents);
 
@@ -850,6 +932,31 @@ const Home = () => {
     setActiveTab("departures");
   };
 
+  // Route from the top search: the stop becomes the destination, from the planner's current start
+  const routeTo = (stop) => {
+    setSearchQuery("");
+    setSearchOpen(false);
+    setTripTo(stop);
+    setActiveTab("planner");
+    if (tripFrom && tripFrom.id !== stop.id) handlePlanTrip(tripFrom, stop);
+  };
+  const planIfReady = (from, to) => {
+    if (!from || !to || from.id === to.id) return;
+    setActiveTab("planner");
+    handlePlanTrip(from, to);
+  };
+  const routeButton = (stop) => (
+    <button
+      type="button"
+      onClick={() => routeTo(stop)}
+      className="icon-btn text-muted-foreground hover:bg-secondary hover:text-foreground"
+      aria-label={t("Res till {0}", stop.name)}
+      data-testid="route-to-button"
+    >
+      <Navigation className="w-4 h-4" />
+    </button>
+  );
+
   const toggleAlert = async (dep) => {
     if (hasAlert(selectedStop.id, dep)) {
       removeAlert(alertKey(selectedStop.id, dep));
@@ -973,13 +1080,13 @@ const Home = () => {
   return (
     <div className="min-h-screen bg-background">
       {/* Main Content */}
-      <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-5 sm:py-8">
+      <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-3 sm:py-8">
         <section className="relative z-20 mb-4 sm:mb-6">
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
-              <Bus className="h-6 w-6" />
+            <span className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
+              <Bus className="h-5 w-5 sm:h-6 sm:w-6" />
             </span>
-            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-foreground whitespace-nowrap">{t("SL Sök")}</h1>
+            <h1 className="text-xl sm:text-4xl font-bold tracking-tight text-foreground whitespace-nowrap">{t("SL Sök")}</h1>
             <div className="ml-auto flex items-center gap-1">
               {(updatedAt || boardError) && (
                 <div className="flex items-center gap-2 mr-2" role="status">
@@ -1006,117 +1113,17 @@ const Home = () => {
               </button>
             </div>
           </div>
-          <p className="mt-3 max-w-2xl text-muted-foreground">{t("Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.")}</p>
-          {/* Main Search */}
-          <div
-            ref={searchRef}
-            className="relative mt-5 max-w-3xl bg-card border border-border rounded-xl shadow-sm focus-within:ring-2 focus-within:ring-ring"
-            onKeyDown={(e) => {
-              arrowKeys(e);
-              if (e.key === "Escape") {
-                e.currentTarget.querySelector("input").focus();
-                setSearchOpen(false);
-              }
-            }}
-          >
-            <div className="flex items-center gap-2 px-3">
-              <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
-                type="text"
-                autoComplete="off"
-                enterKeyHint="search"
-                aria-label={t("Sök station eller hållplats")}
-                role="combobox"
-                aria-autocomplete="list"
-                aria-haspopup="dialog"
-                aria-expanded={searchOpen}
-                aria-controls="search-popup"
-                placeholder={t("Sök hållplats")}
-                value={searchQuery}
-                onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
-                onFocus={() => setSearchOpen(true)}
-                onClick={() => setSearchOpen(true)}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" || !searchOpen || search.searching) return;
-                  const first = searchQuery.length >= 2 ? search.results[0] : recents[0];
-                  if (first) handleSelectStop(first);
-                }}
-                className="h-12 w-full min-w-0 rounded-sm bg-transparent text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
-                data-testid="global-search-input"
-              />
-            </div>
-            <SearchStatus query={searchOpen ? searchQuery : ""} search={search} />
-            <div id="search-popup" role="dialog" aria-label={t("Hållplatser")} className={searchOpen ? "header-results absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg shadow-lg max-h-[min(300px,60vh)] overflow-y-auto" : "hidden"}>
-              {search.searching && (
-                <div className="flex items-center justify-center gap-2 py-4 text-sm">
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>{t("Söker...")}</span>
-                </div>
-              )}
-              {!search.searching && searchQuery.length >= 2 && search.results.length === 0 && (
-                <p className="py-4 px-3 text-center text-sm" aria-hidden="true">
-                  {search.error ? SEARCH_FAILED : t("Inga resultat hittades")}
-                </p>
-              )}
-              {/* Search Results */}
-              {!search.searching && search.results.length > 0 && (
-                <ul className="border-t border-border p-1" aria-label={t("Hållplatser")}>
-                  {search.results.map((stop) => (
-                    <li key={stop.id}>
-                     <div className="flex items-center">
-                      <button
-                        type="button"
-                        data-result
-                        onClick={() => handleSelectStop(stop)}
-                        className="flex-1 min-w-0 min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
-                        data-testid="search-result-item"
-                      >
-                        <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
-                        <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
-                      </button>
-                      <ShowOnMap stop={stop} open={resultMapId === stop.id} onToggle={() => setResultMapId(resultMapId === stop.id ? null : stop.id)} />
-                      {starButton(stop)}
-                     </div>
-                     {resultMapId === stop.id && <StopMapBox stop={stop} />}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {/* Recent Searches - show when no active search query */}
-              {searchQuery.length < 2 && recents.length > 0 && (
-                <div className="border-t border-border p-1">
-                  <div className="flex items-center justify-between pl-3 text-xs text-muted-foreground">
-                    <span id="recents-label">{t("Senaste sökningar")}</span>
-                    <button
-                      type="button"
-                      onClick={clearRecents}
-                      className="min-h-11 px-3 hover:text-foreground transition-colors"
-                      aria-label={t("Rensa senaste sökningar")}
-                      data-testid="clear-recent-searches"
-                    >
-                      {t("Rensa")}
-                    </button>
-                  </div>
-                  <ul aria-labelledby="recents-label">
-                    {recents.map((stop) => (
-                      <li key={`recent-${stop.id}`} className="flex items-center">
-                        <button
-                          type="button"
-                          data-result
-                          onClick={() => handleSelectStop(stop)}
-                          className="flex-1 min-w-0 min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
-                          data-testid="recent-search-item"
-                        >
-                          <History className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
-                          <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
-                        </button>
-                        {starButton(stop)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+          <p className="hidden sm:block mt-3 max-w-2xl text-muted-foreground">{t("Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.")}</p>
+          {/* Route search: picking both ends plans the trip right away */}
+          <div className="mt-3 sm:mt-5 max-w-3xl grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
+            <StopField
+              id="trip-from" label={t("Från")} placeholder={t("Ange startpunkt...")} testId="trip-planner-from-input"
+              stop={tripFrom} setStop={(s) => { fromPicked.current = true; setTripFrom(s); planIfReady(s, tripTo); }} query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch}
+            />
+            <StopField
+              id="trip-to" label={t("Till")} placeholder={t("Ange slutpunkt...")} testId="trip-planner-to-input"
+              stop={tripTo} setStop={(s) => { setTripTo(s); planIfReady(tripFrom, s); }} query={tripToQuery} setQuery={setTripToQuery} search={toSearch}
+            />
           </div>
         </section>
 
@@ -1136,6 +1143,140 @@ const Home = () => {
 
           {/* ── Departures Tab ── */}
           <TabsContent value="departures" className="space-y-6">
+            {/* Stop search for the departure board */}
+            <div
+              ref={searchRef}
+              className="relative z-20 max-w-3xl bg-card border border-border rounded-xl shadow-sm focus-within:ring-2 focus-within:ring-ring"
+              onKeyDown={(e) => {
+                arrowKeys(e);
+                if (e.key === "Escape") {
+                  e.currentTarget.querySelector("input").focus();
+                  setSearchOpen(false);
+                }
+              }}
+            >
+              <div className="flex items-center gap-2 px-3">
+                <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <input
+                  type="text"
+                  autoComplete="off"
+                  enterKeyHint="search"
+                  aria-label={t("Sök station eller hållplats")}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-haspopup="dialog"
+                  aria-expanded={searchOpen}
+                  aria-controls="search-popup"
+                  placeholder={t("Sök hållplats eller linje")}
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
+                  onFocus={() => setSearchOpen(true)}
+                  onClick={() => setSearchOpen(true)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || !searchOpen || search.searching) return;
+                    if (lineHits[0]) { pickLine(lineHits[0]); return; }
+                    const first = searchQuery.length >= 2 ? search.results[0] : recents[0];
+                    if (first) handleSelectStop(first);
+                  }}
+                  className="h-12 w-full min-w-0 rounded-sm bg-transparent text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+                  data-testid="global-search-input"
+                />
+              </div>
+              <SearchStatus query={searchOpen ? searchQuery : ""} search={search} />
+              <div id="search-popup" role="dialog" aria-label={t("Hållplatser")} className={searchOpen ? "header-results absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg shadow-lg max-h-[min(300px,60vh)] overflow-y-auto" : "hidden"}>
+                {search.searching && (
+                  <div className="flex items-center justify-center gap-2 py-4 text-sm">
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>{t("Söker...")}</span>
+                  </div>
+                )}
+                {!search.searching && searchQuery.length >= 2 && search.results.length === 0 && (
+                  <p className="py-4 px-3 text-center text-sm" aria-hidden="true">
+                    {search.error ? SEARCH_FAILED : t("Inga resultat hittades")}
+                  </p>
+                )}
+                {/* Lines whose number matches */}
+                {lineHits.length > 0 && (
+                  <ul className="p-1" aria-label={t("Linjer")}>
+                    {lineHits.map((line) => (
+                      <li key={`line-${line.id}`}>
+                        <button
+                          type="button"
+                          data-result
+                          onClick={() => pickLine(line)}
+                          className="w-full min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
+                          data-testid="line-result-item"
+                        >
+                          <LineBadge line={line.line} mode={line.transport_mode} tone={toneOf(line)} withIcon />
+                          <span className="truncate text-sm text-foreground">{line.name || line.group}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {/* Search Results */}
+                {!search.searching && search.results.length > 0 && (
+                  <ul className="border-t border-border p-1" aria-label={t("Hållplatser")}>
+                    {search.results.map((stop) => (
+                      <li key={stop.id}>
+                       <div className="flex items-center">
+                        <button
+                          type="button"
+                          data-result
+                          onClick={() => handleSelectStop(stop)}
+                          className="flex-1 min-w-0 min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
+                          data-testid="search-result-item"
+                        >
+                          <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                          <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
+                        </button>
+                        <ShowOnMap stop={stop} open={resultMapId === stop.id} onToggle={() => setResultMapId(resultMapId === stop.id ? null : stop.id)} />
+                        {routeButton(stop)}
+                        {starButton(stop)}
+                       </div>
+                       {resultMapId === stop.id && <StopMapBox stop={stop} />}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {/* Recent Searches - show when no active search query */}
+                {searchQuery.length < 2 && recents.length > 0 && (
+                  <div className="border-t border-border p-1">
+                    <div className="flex items-center justify-between pl-3 text-xs text-muted-foreground">
+                      <span id="recents-label">{t("Senaste sökningar")}</span>
+                      <button
+                        type="button"
+                        onClick={clearRecents}
+                        className="min-h-11 px-3 hover:text-foreground transition-colors"
+                        aria-label={t("Rensa senaste sökningar")}
+                        data-testid="clear-recent-searches"
+                      >
+                        {t("Rensa")}
+                      </button>
+                    </div>
+                    <ul aria-labelledby="recents-label">
+                      {recents.map((stop) => (
+                        <li key={`recent-${stop.id}`} className="flex items-center">
+                          <button
+                            type="button"
+                            data-result
+                            onClick={() => handleSelectStop(stop)}
+                            className="flex-1 min-w-0 min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
+                            data-testid="recent-search-item"
+                          >
+                            <History className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                            <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
+                          </button>
+                          {routeButton(stop)}
+                          {starButton(stop)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+            {selectedLine && <LinePanel line={selectedLine} onClose={() => setSelectedLine(null)} />}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-6">
               {/* Favorites: a scrolling strip on phones so departures stay near the top */}
               <div className={`min-w-0 lg:bg-card lg:border lg:border-border lg:rounded-xl lg:shadow-sm lg:p-6 ${quickStops.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
@@ -1322,16 +1463,6 @@ const Home = () => {
                     </ul>
                   </section>
                 )}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-                <StopField
-                  id="trip-from" label={t("Från")} placeholder={t("Ange startpunkt...")} testId="trip-planner-from-input"
-                  stop={tripFrom} setStop={(s) => { fromPicked.current = true; setTripFrom(s); }} query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch}
-                />
-                <StopField
-                  id="trip-to" label={t("Till")} placeholder={t("Ange slutpunkt...")} testId="trip-planner-to-input"
-                  stop={tripTo} setStop={setTripTo} query={tripToQuery} setQuery={setTripToQuery} search={toSearch}
-                />
-              </div>
 
               {/* Advanced Options */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">

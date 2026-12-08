@@ -9,6 +9,9 @@ import unicodedata
 import re
 import asyncio
 import gzip
+import csv
+import io
+import zipfile
 import json
 import math
 from functools import lru_cache
@@ -59,6 +62,7 @@ app = FastAPI(lifespan=lifespan)
 # Trafiklab API base URLs (no key required)
 SL_TRANSPORT_BASE = "https://transport.integration.sl.se/v1"
 SL_JOURNEYPLANNER_V2_BASE = "https://journeyplanner.integration.sl.se/v2"
+SL_DEVIATIONS_BASE = "https://deviations.integration.sl.se/v1"
 
 # Configure logging
 logging.basicConfig(
@@ -823,6 +827,59 @@ def format_time(iso_str: str) -> str:
         return iso_str
 
 
+# ── Lines ─────────────────────────────────────────────────────────
+
+_lines_cache = {"data": None, "timestamp": None}
+_lines_lock = asyncio.Lock()
+
+
+async def _load_lines():
+    response = await _client.get(f"{SL_TRANSPORT_BASE}/lines", params={"transport_authority_id": 1})
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="Failed to fetch lines")
+    return [
+        {
+            "id": l["id"],
+            "line": l.get("designation") or str(l["id"]),
+            "transport_mode": l.get("transport_mode"),
+            "name": l.get("name") or "",
+            "group": l.get("group_of_lines") or "",
+            "line_group": "Blåbuss" if l.get("transport_mode") == "BUS" and l.get("designation") in BLUE_BUSES else None,
+        }
+        for group in response.json().values() for l in group
+    ]
+
+
+async def get_cached_lines():
+    return await cached(_lines_cache, _lines_lock, 3600, _load_lines)
+
+
+@api_router.get("/lines/search")
+async def search_lines(q: str = Query(..., min_length=1, max_length=10)):
+    """Lines whose number is exactly q (a number can be both a bus and a train line)."""
+    q = q.strip().upper()
+    return [l for l in await get_cached_lines() if l["line"].upper() == q]
+
+
+@api_router.get("/lines/{line_id}")
+async def line_info(line_id: int):
+    """A line, its current disruptions and, for rail, its track."""
+    line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
+    if not line:
+        raise HTTPException(status_code=404, detail="Unknown line")
+    response = await _client.get(f"{SL_DEVIATIONS_BASE}/messages", params={"line": line_id, "transport_authority": 1})
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="Failed to fetch disruptions")
+    deviations = []
+    for m in response.json():
+        variants = m.get("message_variants") or []
+        v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
+        if v:
+            deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
+    path = RAIL_LINES.get(line["line"]) if line["transport_mode"] in RAIL_MODES else None
+    return {**line, "deviations": deviations, "path": path}
+
+
 @api_router.get("/nearby")
 async def nearby_stops(
     lat: float = Query(..., description="Latitude"),
@@ -1074,6 +1131,63 @@ async def vehicle_position(
         if vehicle and time.time() - vehicle["timestamp"] <= 180:
             return answer(vehicle, route)
     return answer(None, route)
+
+
+# ── Vehicles of a line ────────────────────────────────────────────
+# The realtime feeds name only the trip. Which line a trip belongs to is in SL's static GTFS (trips.txt -> routes.txt),
+# a separate keyed download (TRAFIKLAB_STATIC_KEY) of tens of MB, so it is fetched at most every 12 hours.
+
+STATIC_URL = "https://opendata.samtrafiken.se/gtfs/sl/sl.zip"
+STATIC_TTL = 12 * 3600
+_trip_lines_cache = {"data": None, "timestamp": None}
+_trip_lines_lock = asyncio.Lock()
+
+
+def is_bus_route(route_type: str) -> bool:
+    """GTFS route types: 3 and 700-799 are buses (replacement buses included)."""
+    t = int(route_type or 3)
+    return t == 3 or 700 <= t < 800
+
+
+def parse_trip_lines(data: bytes) -> dict:
+    """trip id -> (line number, is bus). A line number is shared only by a line and its replacement buses."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        read = lambda name: csv.DictReader(io.TextIOWrapper(z.open(name), encoding="utf-8-sig"))
+        routes = {r["route_id"]: (r["route_short_name"], is_bus_route(r.get("route_type"))) for r in read("routes.txt")}
+        return {t["trip_id"]: routes[t["route_id"]] for t in read("trips.txt") if t["route_id"] in routes}
+
+
+async def _load_trip_lines():
+    response = await _client.get(STATIC_URL, params={"key": os.environ["TRAFIKLAB_STATIC_KEY"]}, timeout=120)
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail="Static GTFS error")
+    return await asyncio.to_thread(parse_trip_lines, response.content)
+
+
+@api_router.get("/lines/{line_id}/vehicles")
+async def line_vehicles(line_id: int):
+    """Every reporting vehicle of a line, each with its trip's stops; for rail also the track."""
+    line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
+    if not line:
+        raise HTTPException(status_code=404, detail="Unknown line")
+    if not (os.environ.get("TRAFIKLAB_RT_KEY") and os.environ.get("TRAFIKLAB_STATIC_KEY")):
+        return {"configured": False, "vehicles": []}
+    realtime, trip_lines, all_gids = await asyncio.gather(
+        cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime),
+        cached(_trip_lines_cache, _trip_lines_lock, STATIC_TTL, _load_trip_lines),
+        cached(_gids_cache, _gids_lock, 86400, _load_gids),
+    )
+    key = (line["line"], line["transport_mode"] == "BUS")
+    now = time.time()
+    vehicles = []
+    for trip, v in realtime["positions"].items():
+        if trip_lines.get(trip) != key or now - v["timestamp"] > 180:  # not this line, or stopped reporting
+            continue
+        route = trip_route(realtime, all_gids["place"], trip, now)
+        ahead = rail_path(line["line"], line["transport_mode"], [[p["lat"], p["lon"]] for p in route if not p["passed"]], [v["lat"], v["lon"]])
+        vehicles.append({**v, "id": trip, "route": route, "ahead_path": ahead})
+    path = RAIL_LINES.get(line["line"]) if line["transport_mode"] in RAIL_MODES else None
+    return {"configured": True, "vehicles": vehicles, "path": path, "now": now}
 
 
 # ── App setup ────────────────────────────────────────────────────

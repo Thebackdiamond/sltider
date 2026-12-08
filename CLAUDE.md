@@ -27,13 +27,15 @@ yarn test --watchAll=false path/to/x.test.js   # single file
 
 Frontend tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has `backend/test_server.py` (pytest, not in requirements.txt). There is no lint script, and ESLint is disabled in `craco.config.js`.
 
-Env vars: `frontend/.env.development` sets `REACT_APP_BACKEND_URL` for `yarn start` (the frontend appends `/api`); production builds must get it from the Vercel environment. `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY`; on Vercel set it as an environment variable.
+Env vars: `frontend/.env.development` sets `REACT_APP_BACKEND_URL` for `yarn start` (the frontend appends `/api`); production builds must get it from the Vercel environment. `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY` and `TRAFIKLAB_STATIC_KEY`; on Vercel set them as environment variables.
 
 ## Architecture
 
 ### Backend (`backend/server.py`, single file)
 
-All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `nearby`, `vehicle`.
+All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `nearby`, `vehicle`, `lines/search`, `lines/{id}`.
+
+- `lines/search` matches a line number exactly against the cached SL `/v1/lines` list (1 h); `lines/{id}` adds the line's current disruptions (SL Deviations API, keyless) and, for rail, its track from `rail_lines.json`. `lines/{id}/vehicles` gives every live vehicle of a line: the realtime feeds name only the trip, so trips are tied to lines through SL's static GTFS (`trips.txt` -> `routes.txt`, keyed by `TRAFIKLAB_STATIC_KEY`, downloaded at most every 12 h). A line number is shared only by a line and its replacement buses, so the match is on (number, is bus).
 
 - The full SL sites list is cached in memory for 10 minutes (`get_cached_sites`), pre-warmed at startup, and used by both search and nearby (haversine distance).
 - Stop search merges three sources: the hand-curated `STATION_DATA` synonym/weight table (scores 2000+, so it outranks everything), `score_match` over the cached sites (with å/ä/ö normalization), and the SL v2 `stop-finder`, which adds locality and `global_id` but is only waited on briefly so a slow response does not block local results.

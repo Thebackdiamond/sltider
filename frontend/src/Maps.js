@@ -203,11 +203,20 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
+// A rail line's whole track
+export const LineMap = ({ path, mode, tone }) => (
+  <MapContainer bounds={path} boundsOptions={FIT} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false} dragging={TOUCH_DRAG}>
+    <BaseTiles />
+    <Polyline positions={path} className={legClass(mode, tone)} weight={5} />
+  </MapContainer>
+);
+
 // The vehicles of a line and direction (each labelled with its time to the station) and the board's own stop. The whole
 // line is drawn, faded where the vehicle has already been. Rail follows the real track (`path`, `aheadPath`); without one
 // the line is a smooth curve through every stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
 // `tone` are the clicked departure's, for when it has no vehicle on the map.
-export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop }) => {
+// `fitAll`: open on every vehicle (a whole line) instead of the first one and the stop
+export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll }) => {
   // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave
   const [selId, setSelId] = useState(null);
   const cur = vehicles.find((v) => v.id === selId) || vehicles[0];
@@ -222,7 +231,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
   const gap = (p) => Math.hypot(p.lat - stop.lat, (p.lon - stop.lon) * 0.5); // degrees; a degree of longitude is about half as long at 59°N
   const at = mine && !vehicles[0] ? (route || []).reduce((best, p, i) => (gap(p) < 0.0015 && (best < 0 || gap(p) < gap(route[best])) ? i : best), -1) : -1;
   const near = at < 0 ? [] : xy(route.slice(Math.max(0, at - 2), at + 3));
-  const points = [vehicles[0] && [vehicles[0].lat, vehicles[0].lon], mine, ...near].filter(Boolean);
+  const points = fitAll ? vehicles.map((v) => [v.lat, v.lon]) : [vehicles[0] && [vehicles[0].lat, vehicles[0].lon], mine, ...near].filter(Boolean);
   if (!points.length) points.push(...xy((route || []).slice(0, 4))); // nothing to centre on: the first stops of the line
   return (
     <MapContainer bounds={points} boundsOptions={{ padding: [48, 48], maxZoom: 13.5 }} zoomSnap={0.25} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>

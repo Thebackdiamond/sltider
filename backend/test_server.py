@@ -464,3 +464,40 @@ def test_leave_now_skips_trips_that_have_already_left(monkeypatch):
     monkeypatch.setattr(server, "_client", fake)
     got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips
     assert len(got) == 1 and got[0].departure_time == server.format_time((now + timedelta(minutes=3)).isoformat())
+
+
+def test_line_search_matches_the_exact_number(monkeypatch):
+    lines = [
+        {"id": 14, "line": "14", "transport_mode": "METRO"},
+        {"id": 140, "line": "140", "transport_mode": "BUS"},
+        {"id": 42, "line": "42X", "transport_mode": "TRAIN"},
+    ]
+    async def fake():
+        return lines
+    monkeypatch.setattr(server, "get_cached_lines", fake)
+    assert [l["id"] for l in asyncio.run(server.search_lines("14"))] == [14]
+    assert [l["id"] for l in asyncio.run(server.search_lines("42x"))] == [42]
+
+
+def test_trip_lines_come_from_static_gtfs():
+    import io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("routes.txt", "\ufeffroute_id,route_short_name,route_type\nm14,14,401\nb14,14,714\nb4,4,700\n")
+        z.writestr("trips.txt", "route_id,service_id,trip_id\nm14,1,t1\nb14,1,t2\nb4,1,t3\nx,1,t4\n")
+    assert server.parse_trip_lines(buf.getvalue()) == {"t1": ("14", False), "t2": ("14", True), "t3": ("4", True)}
+
+
+def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
+    now = time.time()
+    monkeypatch.setenv("TRAFIKLAB_RT_KEY", "x")
+    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
+    async def lines():
+        return [{"id": 924, "line": "14", "transport_mode": "BUS"}]
+    monkeypatch.setattr(server, "get_cached_lines", lines)
+    pos = lambda age: {"lat": 59.3, "lon": 18.0, "bearing": 0, "speed": 0, "timestamp": now - age}
+    server._realtime_cache.update(timestamp=now, data={"stops": {}, "routes": {}, "positions": {"t1": pos(10), "t2": pos(10), "t5": pos(600)}})
+    server._trip_lines_cache.update(timestamp=now, data={"t1": ("14", False), "t2": ("14", True), "t5": ("14", True)})
+    server._gids_cache.update(timestamp=now, data={"place": {}})
+    answer = asyncio.run(server.line_vehicles(924))
+    assert [v["id"] for v in answer["vehicles"]] == ["t2"]  # the replacement bus, not the metro, nor the stale one
