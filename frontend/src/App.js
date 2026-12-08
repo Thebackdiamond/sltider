@@ -564,7 +564,7 @@ const LinePanel = ({ line, onClose }) => {
     return () => { stale = true; clearInterval(timer); };
   }, [line.id]);
   const tone = toneOf(line);
-  const vehicles = (live?.vehicles || []).map((v) => ({ ...v, line: line.line, tone, path: live.path, ahead: v.ahead_path }));
+  const vehicles = (live?.vehicles || []).map((v) => ({ ...v, line: line.line, tone, path: info?.path, ahead: v.ahead_path }));
   return (
     <section className="tech-card p-4 space-y-3" aria-label={t("Linje {0}", line.line)} data-testid="line-panel">
       <div className="flex items-center gap-3">
@@ -592,7 +592,7 @@ const LinePanel = ({ line, onClose }) => {
         <div className="h-72 rounded overflow-hidden">
           <MapBox label={t("Karta över linje {0}", line.line)}>
             {vehicles.length
-              ? <VehicleMap vehicles={vehicles} path={live.path} tone={tone} fitAll />
+              ? <VehicleMap vehicles={vehicles} path={info?.path} tone={tone} fitAll />
               : <LineMap path={info.path} mode={line.transport_mode} tone={tone} />}
           </MapBox>
         </div>
@@ -1190,7 +1190,7 @@ const Home = () => {
                     <span>{t("Söker...")}</span>
                   </div>
                 )}
-                {!search.searching && searchQuery.length >= 2 && search.results.length === 0 && (
+                {!search.searching && searchQuery.length >= 2 && search.results.length === 0 && lineHits.length === 0 && (
                   <p className="py-4 px-3 text-center text-sm" aria-hidden="true">
                     {search.error ? SEARCH_FAILED : t("Inga resultat hittades")}
                   </p>

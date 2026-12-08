@@ -219,7 +219,7 @@ export const LineMap = ({ path, mode, tone }) => (
 export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll }) => {
   // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave
   const [selId, setSelId] = useState(null);
-  const cur = vehicles.find((v) => v.id === selId) || vehicles[0];
+  const cur = vehicles.find((v) => v.id === selId) || (fitAll ? null : vehicles[0]); // a whole line: the feed order changes, so only a tap picks one
   const route = cur ? cur.route : ownRoute;
   const tone = cur ? cur.tone : ownTone;
   const xy = (ps) => ps.map((p) => [p.lat, p.lon]);

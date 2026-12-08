@@ -1141,6 +1141,7 @@ STATIC_URL = "https://opendata.samtrafiken.se/gtfs/sl/sl.zip"
 STATIC_TTL = 12 * 3600
 _trip_lines_cache = {"data": None, "timestamp": None}
 _trip_lines_lock = asyncio.Lock()
+_static_failed_at = 0.0  # a failed download is not retried for an hour: the quota is about 2 downloads a day
 
 
 def is_bus_route(route_type: str) -> bool:
@@ -1158,15 +1159,22 @@ def parse_trip_lines(data: bytes) -> dict:
 
 
 async def _load_trip_lines():
-    response = await _client.get(STATIC_URL, params={"key": os.environ["TRAFIKLAB_STATIC_KEY"]}, timeout=120)
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="Static GTFS error")
-    return await asyncio.to_thread(parse_trip_lines, response.content)
+    global _static_failed_at
+    if time.time() - _static_failed_at < 3600:
+        raise HTTPException(status_code=503, detail="Static GTFS failed recently")
+    try:
+        response = await _client.get(STATIC_URL, params={"key": os.environ["TRAFIKLAB_STATIC_KEY"]}, timeout=120)
+        if response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Static GTFS error")
+        return await asyncio.to_thread(parse_trip_lines, response.content)
+    except BaseException:  # also a cancelled request (the platform's time limit)
+        _static_failed_at = time.time()
+        raise
 
 
 @api_router.get("/lines/{line_id}/vehicles")
 async def line_vehicles(line_id: int):
-    """Every reporting vehicle of a line, each with its trip's stops; for rail also the track."""
+    """Every reporting vehicle of a line, each with its trip's stops (the track comes with /lines/{id})."""
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
@@ -1186,8 +1194,7 @@ async def line_vehicles(line_id: int):
         route = trip_route(realtime, all_gids["place"], trip, now)
         ahead = rail_path(line["line"], line["transport_mode"], [[p["lat"], p["lon"]] for p in route if not p["passed"]], [v["lat"], v["lon"]])
         vehicles.append({**v, "id": trip, "route": route, "ahead_path": ahead})
-    path = RAIL_LINES.get(line["line"]) if line["transport_mode"] in RAIL_MODES else None
-    return {"configured": True, "vehicles": vehicles, "path": path, "now": now}
+    return {"configured": True, "vehicles": vehicles, "now": now}
 
 
 # ── App setup ────────────────────────────────────────────────────

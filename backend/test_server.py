@@ -2,6 +2,7 @@ import asyncio
 import time
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 
 import server
@@ -501,3 +502,18 @@ def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
     server._gids_cache.update(timestamp=now, data={"place": {}})
     answer = asyncio.run(server.line_vehicles(924))
     assert [v["id"] for v in answer["vehicles"]] == ["t2"]  # the replacement bus, not the metro, nor the stale one
+
+
+def test_failed_static_download_is_not_retried_for_an_hour(monkeypatch):
+    calls = []
+    class Down:
+        async def get(self, *a, **k):
+            calls.append(1)
+            raise httpx.ConnectTimeout("slow")
+    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
+    monkeypatch.setattr(server, "_client", Down())
+    monkeypatch.setattr(server, "_static_failed_at", 0.0)
+    for _ in range(3):
+        with pytest.raises(Exception):
+            asyncio.run(server._load_trip_lines())
+    assert len(calls) == 1
