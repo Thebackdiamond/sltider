@@ -217,7 +217,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
   const whole = (cur ? cur.path : ownPath) || (route ? smooth(xy(route)) : []);
   const ahead = (cur ? cur.ahead : ownAhead) || smooth([...(cur ? [[cur.lat, cur.lon]] : []), ...xy((route || []).filter((p) => !p.passed))]);
   const mine = stop?.lat && stop?.lon && [stop.lat, stop.lon];
-  // first view: the clicked vehicle and the stop, as close as they fit; without a vehicle, the stop and two stops on
+  // first view: the clicked vehicle and the stop, as close as they fit but no closer than zoom 15 (about 1 km across on a phone); without a vehicle, the stop and two stops on
   // each side of it (the route stop nearest to the stop, if one is within about 150 m)
   const gap = (p) => Math.hypot(p.lat - stop.lat, (p.lon - stop.lon) * 0.5); // degrees; a degree of longitude is about half as long at 59°N
   const at = mine && !vehicles[0] ? (route || []).reduce((best, p, i) => (gap(p) < 0.0015 && (best < 0 || gap(p) < gap(route[best])) ? i : best), -1) : -1;
@@ -225,7 +225,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
   const points = [vehicles[0] && [vehicles[0].lat, vehicles[0].lon], mine, ...near].filter(Boolean);
   if (!points.length) points.push(...xy((route || []).slice(0, 4))); // nothing to centre on: the first stops of the line
   return (
-    <MapContainer bounds={points} boundsOptions={{ ...FIT, padding: [48, 48] }} zoomSnap={0.25} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>
+    <MapContainer bounds={points} boundsOptions={{ padding: [48, 48], maxZoom: 15 }} zoomSnap={0.25} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>
       <BaseTiles />
       {whole.length > 1 && <Polyline positions={whole} className={`route-leg route-past route-${tone}`} weight={6} />}
       {ahead.length > 1 && <Polyline positions={ahead} className={`route-leg route-${tone}`} weight={6} />}
