@@ -184,6 +184,22 @@ def test_journey_without_legs_is_dropped():
     assert server.parse_journey({"legs": []}) is None
 
 
+def test_journey_names_and_same_station_walk():
+    addr = {"name": "Drottninggatan 5, Stockholm", "disassembledName": "Drottninggatan 5", "type": "singlehouse",
+            "parent": {"name": "Stockholm", "type": "locality"}}
+    stop = {"name": "x", "type": "platform", "properties": {"platform": "2"},
+            "parent": {"name": "T-Centralen, Stockholm", "disassembledName": "T-Centralen", "type": "stop"}}
+    bus = {"disassembledName": "14", "product": {"name": "Tunnelbana"}, "destination": {"name": "Mörby"}}
+    trip = server.parse_journey({"legs": [
+        {"origin": addr, "destination": stop, "duration": 120, "distance": 150},
+        {"origin": stop, "destination": stop, "duration": 60},
+        {"origin": stop, "destination": addr, "duration": 60, "transportation": bus},
+    ]})
+    assert [(l.origin, l.destination) for l in trip.legs] == [
+        ("Drottninggatan 5", "T-Centralen"), ("T-Centralen", "Drottninggatan 5")]
+    assert trip.legs[0].distance_m == 150 and trip.legs[1].direction == "Mörby"
+
+
 def test_search_query_is_bounded():
     from fastapi.testclient import TestClient
 

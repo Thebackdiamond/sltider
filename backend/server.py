@@ -127,6 +127,9 @@ class TripLeg(BaseModel):
     dest_lon: Optional[float] = None
     path: Optional[List[List[float]]] = None  # the route's real shape, [[lat, lon], ...]
     stops: Optional[List[LegStop]] = None  # every stop along the leg
+    direction: Optional[str] = None  # where the line is headed
+    platform: Optional[str] = None  # platform/stand the leg departs from
+    distance_m: Optional[int] = None  # walking distance
 
 
 class Trip(BaseModel):
@@ -641,16 +644,21 @@ def leg_mode(product_name: str) -> str:
     return "OTHER"
 
 
+def point_name(point: dict) -> str:
+    """A stop's parent has the nice stop name; an address or place has only its own (its parent is just "Stockholm")."""
+    parent = point.get("parent") or {}
+    if parent.get("type") == "stop":
+        return parent.get("disassembledName") or parent.get("name", "?")
+    return point.get("disassembledName") or point.get("name", "?")
+
+
 def parse_leg(leg: dict) -> TripLeg:
     origin_data = leg.get("origin", {})
     dest_data = leg.get("destination", {})
     transport = leg.get("transportation", {})
 
-    # the parent has the nice stop name
-    origin_parent = origin_data.get("parent", {})
-    dest_parent = dest_data.get("parent", {})
-    origin_name = origin_parent.get("disassembledName") or origin_parent.get("name", origin_data.get("name", "?"))
-    dest_name = dest_parent.get("disassembledName") or dest_parent.get("name", dest_data.get("name", "?"))
+    origin_name = point_name(origin_data)
+    dest_name = point_name(dest_data)
 
     dep_time = origin_data.get("departureTimeEstimated") or origin_data.get("departureTimePlanned", "")
     arr_time = dest_data.get("arrivalTimeEstimated") or dest_data.get("arrivalTimePlanned", "")
@@ -684,11 +692,16 @@ def parse_leg(leg: dict) -> TripLeg:
         dest_lon=dest_lon,
         path=path or None,
         stops=stops or None,
+        direction=(transport.get("destination") or {}).get("name"),
+        platform=(origin_data.get("properties") or {}).get("platform"),
+        distance_m=leg.get("distance"),
     )
 
 
 def parse_journey(journey: dict) -> Optional[Trip]:
     legs = [parse_leg(leg) for leg in journey.get("legs", [])]
+    # a "walk" within one station (same name both ends) is only noise
+    legs = [l for l in legs if l.line or l.origin != l.destination]
     if not legs:
         return None
     total_duration = journey.get("tripRtDuration") or journey.get("tripDuration", 0)

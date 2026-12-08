@@ -74,6 +74,15 @@ const LineBadge = ({ line, mode, tone, withIcon }) => {
   );
 };
 
+const LegBadge = ({ leg }) => leg.line ? (
+  <LineBadge line={leg.line} mode={leg.transport_mode} tone={toneOf(leg)} withIcon />
+) : (
+  <span className="line-badge line-badge-walk flex items-center gap-1">
+    <Footprints className="w-3 h-3" aria-hidden="true" />
+    {t("Gång")}
+  </span>
+);
+
 // Live vehicle positions (Trafiklab realtime, via our backend). One request per entry of `requests`
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
 const useVehicles = (requests) => {
@@ -1337,14 +1346,7 @@ const Home = () => {
                           {trip.legs.map((leg, li) => (
                             <span key={li} className="flex items-center gap-1">
                               {li > 0 && <ArrowRight className="w-3 h-3 text-muted-foreground" aria-hidden="true" />}
-                              {leg.line ? (
-                                <LineBadge line={leg.line} mode={leg.transport_mode} tone={toneOf(leg)} withIcon />
-                              ) : (
-                                <span className="line-badge line-badge-walk flex items-center gap-1">
-                                  <Footprints className="w-3 h-3" aria-hidden="true" />
-                                  {t("Gång")}
-                                </span>
-                              )}
+                              <LegBadge leg={leg} />
                             </span>
                           ))}
                         </span>
@@ -1354,21 +1356,40 @@ const Home = () => {
                         <div className="mx-4 pb-4 pt-4 border-t border-border">
                           {/* Leg details */}
                           <div className="space-y-3 text-sm mb-4">
-                            {trip.legs.map((leg, li) => (
-                              <div key={li} className="flex items-start gap-2 text-muted-foreground">
-                                <span className="text-muted-foreground">{li + 1}.</span>
-                                <div className="flex-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-foreground">{leg.origin}</span>
-                                    <ArrowRight className="w-3 h-3" />
-                                    <span className="text-foreground">{leg.destination}</span>
-                                  </div>
-                                  <div className="text-xs text-muted-foreground mt-0.5">
-                                    {leg.departure_time} → {leg.arrival_time} ({leg.duration_minutes} min)
+                            {trip.legs.map((leg, li) => {
+                              const mid = (leg.stops || []).slice(1, -1);
+                              return (
+                                <div key={li} className="flex items-start gap-3">
+                                  <LegBadge leg={leg} />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-foreground">
+                                      <span className="time-display">{leg.departure_time}</span> {leg.origin}
+                                      {leg.line && leg.platform && <span className="text-muted-foreground"> · {t("läge")} {leg.platform}</span>}
+                                    </div>
+                                    <div className="text-xs text-muted-foreground my-1">
+                                      {leg.line
+                                        ? [leg.direction && `${t("mot")} ${leg.direction}`, (leg.stops?.length > 1) && t("{0} stopp", leg.stops.length - 1), `${leg.duration_minutes} min`].filter(Boolean).join(" · ")
+                                        : [`${leg.duration_minutes} min`, leg.distance_m && `${leg.distance_m} m`].filter(Boolean).join(" · ")}
+                                    </div>
+                                    {mid.length > 0 && (
+                                      <details className="text-xs text-muted-foreground mb-1">
+                                        <summary className="cursor-pointer">{t("Visa mellanstopp")}</summary>
+                                        <ul className="mt-1 space-y-0.5">
+                                          {mid.map((st, si) => (
+                                            <li key={si}>
+                                              <span className="time-display">{st.time ? new Date(st.time).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : ""}</span> {st.name}
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </details>
+                                    )}
+                                    <div className="text-foreground">
+                                      <span className="time-display">{leg.arrival_time}</span> {leg.destination}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                           {/* Map */}
                           <div className="h-64 rounded-lg overflow-hidden">
