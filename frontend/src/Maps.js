@@ -46,7 +46,7 @@ const vehicleIcon = (v, selected) => {
   const { bearing, line, tone } = v;
   return line
     ? new L.DivIcon({
-        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 16 18"><path d="M6 0 L12 14 L0 14 Z"/></svg></i>${String(line).replace(/[^\w]/g, "")}</div>`,
+        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(line).replace(/[^\w]/g, "")}</div>`,
         iconSize: [34, 34],
         iconAnchor: [17, 17],
         className: "",
