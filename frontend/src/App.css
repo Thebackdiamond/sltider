@@ -38,7 +38,7 @@ main :is(h2, h3) {
     text-wrap: balance;
 }
 
-/* Technical grid card */
+/* Card surface */
 .tech-card {
     @apply border rounded-xl shadow-sm;
     background: hsl(var(--card));

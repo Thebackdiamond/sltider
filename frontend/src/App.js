@@ -103,7 +103,7 @@ const Stop = ({ time, name, extra }) => (
   <div className="relative flex items-baseline gap-3">
     <span className="leg-dot top-[0.45rem]" aria-hidden="true" />
     <span className="time-display w-11 shrink-0 font-semibold text-foreground">{time}</span>
-    <span className="font-medium text-foreground">{name}</span>
+    <span lang="sv" className="font-medium text-foreground">{name}</span>
     {extra}
   </div>
 );
@@ -289,7 +289,7 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
       <LineBadge line={departure.line} mode={departure.transport_mode} tone={toneOf(departure)} />
       <div className="flex-1 min-w-[6rem]">
         <div className="flex items-center gap-2">
-          <span className="min-w-0 text-foreground font-medium break-words">{departure.destination}</span>
+          <span lang="sv" className="min-w-0 text-foreground font-medium break-words">{departure.destination}</span>
           {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
         </div>
         {cancelled && <p className="text-xs font-bold text-danger mt-0.5">{t("Inställd")}</p>}
@@ -334,7 +334,7 @@ const DepartureSkeleton = () => (
 // Stop name with locality display
 const StopName = ({ name, locality, className = "" }) => (
   <span className={`min-w-0 break-words ${className}`}>
-    {name}
+    <span lang="sv">{name}</span>
     {locality && <span className="text-muted-foreground ml-1 text-xs">({locality})</span>}
   </span>
 );
@@ -374,6 +374,11 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
       <Input
         id={id}
         autoComplete="off"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-haspopup="dialog"
+        aria-expanded={open && !stop && search.results.length > 0}
+        aria-controls={`${id}-results`}
         value={stop ? `${stop.name}${stop.locality ? ` (${stop.locality})` : ""}` : query}
         onChange={(e) => { setQuery(e.target.value); setStop(null); setOpen(true); }}
         onFocus={() => setOpen(true)}
@@ -393,7 +398,7 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
         </button>
       )}
       {open && !stop && search.results.length > 0 && (
-        <div className="absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg max-h-48 overflow-y-auto">
+        <div id={`${id}-results`} role="dialog" aria-label={t("Hållplatser")} className="absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg max-h-48 overflow-y-auto">
           {search.results.map((s) => (
             <div key={s.id}>
               <div className="flex items-center">
@@ -670,6 +675,7 @@ function useTheme() {
   const toggle = () => {
     const next = !light;
     document.documentElement.classList.toggle("light", next);
+    document.querySelector("meta[name=theme-color]")?.setAttribute("content", next ? "#f3f8fc" : "#0d1017");
     try { localStorage.setItem("sl-theme", next ? "light" : "dark"); } catch { /* private mode */ }
     setLight(next);
   };
@@ -750,7 +756,7 @@ const Home = () => {
   // Open the closest station (metro and rail first). Not saved: the last station the user picked stays the fallback.
   const stopPicked = useRef(false);
   useEffect(() => {
-    navigator.geolocation?.getCurrentPosition(
+    navigator.permissions?.query({ name: "geolocation" }).then((p) => p.state === "granted" && navigator.geolocation.getCurrentPosition(
       async ({ coords }) => {
         try {
           const r = await axios.get(`${API}/nearby`, { params: { lat: coords.latitude, lon: coords.longitude, radius: 1000 } });
@@ -760,7 +766,7 @@ const Home = () => {
       },
       () => {},
       { timeout: 8000, maximumAge: 60000 }
-    );
+    ), () => {});
   }, []);
 
   // The address follows what is on screen, so a reload keeps it and it can be shared
@@ -1004,6 +1010,11 @@ const Home = () => {
                 autoComplete="off"
                 enterKeyHint="search"
                 aria-label={t("Sök station eller hållplats")}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-haspopup="dialog"
+                aria-expanded={searchOpen}
+                aria-controls="search-popup"
                 placeholder={t("Sök hållplats")}
                 value={searchQuery}
                 onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
@@ -1019,7 +1030,7 @@ const Home = () => {
               />
             </div>
             <SearchStatus query={searchOpen ? searchQuery : ""} search={search} />
-            <div className={searchOpen ? "header-results absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg shadow-lg max-h-[min(300px,60vh)] overflow-y-auto" : "hidden"}>
+            <div id="search-popup" role="dialog" aria-label={t("Hållplatser")} className={searchOpen ? "header-results absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg shadow-lg max-h-[min(300px,60vh)] overflow-y-auto" : "hidden"}>
               {search.searching && (
                 <div className="flex items-center justify-center gap-2 py-4 text-sm">
                   <RefreshCw className="w-4 h-4 animate-spin" />
@@ -1107,7 +1118,7 @@ const Home = () => {
               ["planner", t("Reseplanerare"), Navigation],
               ["nearby", t("Nära mig"), LocateFixed],
             ].map(([value, label, Icon]) => (
-              <TabsTrigger key={value} value={value} className="min-h-12 px-3 sm:px-5 rounded-none border-b-2 border-transparent -mb-px text-muted-foreground hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary data-[state=active]:text-primary">
+              <TabsTrigger key={value} value={value} className="min-h-12 px-3 sm:px-5 rounded-none border-b-2 border-transparent -mb-px text-muted-foreground hover:text-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-primary data-[state=active]:text-foreground">
                 <Icon className="hidden min-[400px]:block w-4 h-4 mr-2" aria-hidden="true" />
                 {label}
               </TabsTrigger>
@@ -1152,7 +1163,7 @@ const Home = () => {
                   <div className="board-title flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div className="flex-1 min-w-[min(10rem,100%)]">
                       <h2 className="font-display text-base sm:text-lg font-bold text-foreground break-words hyphens-auto">
-                        {selectedStop ? selectedStop.name : t("Välj en hållplats")}
+                        {selectedStop ? <span lang="sv">{selectedStop.name}</span> : t("Välj en hållplats")}
                       </h2>
                       {/* the line keeps its height before the first update, so nothing jumps when data arrives */}
                       {selectedStop && (
@@ -1573,7 +1584,7 @@ const Home = () => {
                       <div className="flex min-w-0 flex-wrap items-center gap-3">
                         <LineBadge line={alert.line} mode={alert.mode} />
                         <div>
-                          <p className="text-foreground text-sm">{alert.destination}</p>
+                          <p lang="sv" className="text-foreground text-sm">{alert.destination}</p>
                           <p className="text-muted-foreground text-xs">{alert.stopName} · {new Date(alert.scheduled).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })}</p>
                         </div>
                       </div>

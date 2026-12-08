@@ -12,7 +12,7 @@
         --card-foreground: 210 40% 98%;
         --popover: 222 26% 11%;
         --popover-foreground: 210 40% 98%;
-        --primary: 217 91% 60%;
+        --primary: 217 91% 50%; /* 5.4:1 under white text; the focus ring keeps the brighter shade */
         --primary-foreground: 0 0% 100%;
         --secondary: 222 22% 15%;
         --secondary-foreground: 210 40% 98%;
@@ -94,7 +94,7 @@
         --train: 332 70% 42%;
         --tram: 35 90% 31%;
         --ship: 189 90% 27%;
-        --metro-green: 150 100% 24%;
+        --metro-green: 150 100% 22%;
         --metro-red: 0 72% 42%;
         --walk: 0 0% 55%;
         --bluebus: 212 85% 38%;
@@ -127,9 +127,6 @@
         font-family: 'Inter', sans-serif;
     }
     
-    code, .mono {
-        font-family: 'JetBrains Mono', monospace;
-    }
 }
 
 /* Custom scrollbar for dark theme */
@@ -158,12 +155,5 @@
     }
     50% {
         opacity: 0.5;
-    }
-}
-
-/* Debug wrapper compatibility */
-@layer base {
-    [data-debug-wrapper="true"] {
-        display: contents !important;
     }
 }
