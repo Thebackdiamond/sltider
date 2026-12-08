@@ -137,9 +137,10 @@ const LegDetail = ({ leg }) => {
 
 // Live vehicle positions (Trafiklab realtime, via our backend). One request per entry of `requests`
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
+// `answers[i]` is the backend's answer to `requests[i]` (vehicle, route, path, ahead_path, stop), or null.
 const useVehicles = (requests) => {
   const key = JSON.stringify(requests);
-  const [state, setState] = useState({ key: "", vehicles: [], routes: [], paths: [], stops: [], aheads: [], configured: true, failed: false });
+  const [state, setState] = useState({ key: "", answers: [], configured: true, failed: false });
   useEffect(() => {
     const reqs = JSON.parse(key);
     let stale = false;
@@ -150,16 +151,17 @@ const useVehicles = (requests) => {
       if (!document.hidden) {
         busy = true;
         const res = await Promise.all(reqs.map((params) =>
-          params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then((r) => r.data).catch(() => null) : null));
+          params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then(({ data }) => (data.vehicle && data.now
+            // `skew`: server clock minus this device's, so the map times the vehicle's report by the server's clock
+            ? { ...data, vehicle: { ...data.vehicle, skew: data.now - Date.now() / 1000 } } : data)).catch(() => null) : null));
         busy = false;
         if (stale) return;
         const asked = res.filter((_, i) => reqs[i]);
         if (asked.length && asked.every((r) => !r)) {
           // the backend did not answer: keep what we showed, and say so
-          setState((prev) => ({ ...(prev.key === key ? prev : { key, vehicles: [], routes: [], paths: [], stops: [], aheads: [], configured: true }), failed: true }));
+          setState((prev) => ({ ...(prev.key === key ? prev : { key, answers: [], configured: true }), failed: true }));
         } else {
-          setState({ key, vehicles: res.map((r) => r?.vehicle || null), routes: res.map((r) => r?.route || null), paths: res.map((r) => r?.path || null), stops: res.map((r) => r?.stop || null), aheads: res.map((r) => r?.ahead_path || null),
-            configured: res.every((r) => r?.configured !== false), failed: false });
+          setState({ key, answers: res, configured: res.every((r) => r?.configured !== false), failed: false });
         }
         // the backend says how soon to ask again: slower while the vehicle is far off
         const polls = reqs.map((p, i) => p && (res[i]?.poll || 15)).filter(Boolean);
@@ -174,7 +176,7 @@ const useVehicles = (requests) => {
     return () => { stale = true; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [key]);
   // the same requests with a shifted expected time keep showing the last answer instead of going back to "looking"
-  return { ...state, loaded: state.key === key || (state.key !== "" && state.vehicles.length === requests.length) };
+  return { ...state, loaded: state.key === key || (state.key !== "" && state.answers.length === requests.length) };
 };
 
 const VehicleNote = ({ children }) => <p className="text-xs text-muted-foreground py-2" role="status">{children}</p>;
@@ -196,14 +198,16 @@ const shownTime = (d) => (d.display_time === "Nu" ? t("Nu") : d.display_time);
 const VehicleBox = ({ departure, siblings, stop }) => {
   // the clicked departure first: its route and track are the ones drawn
   const deps = [departure, ...siblings.filter((d) => d !== departure && d.stop_point_id && !isCancelled(d))].slice(0, 5);
-  const { vehicles, routes, paths, stops, aheads, loaded, configured, failed } = useVehicles(deps.map((d) => (
+  const { answers, loaded, configured, failed } = useVehicles(deps.map((d) => (
     { at: [d.expected || d.scheduled], stop_point_id: [d.stop_point_id], line: d.line, mode: d.transport_mode }
   )));
     // each vehicle is labelled with its time to the station
-  const marks = deps.map((d, i) => vehicles[i] && {
-    ...vehicles[i], id: d.scheduled || d.expected, label: shownTime(d), line: d.line, tone: toneOf(d), route: routes[i]?.length > 1 ? routes[i] : null, path: paths[i], ahead: aheads[i],
+  const line = (a) => (a?.route?.length > 1 ? a.route : null);
+  const marks = deps.map((d, i) => answers[i]?.vehicle && {
+    ...answers[i].vehicle, id: d.scheduled || d.expected, label: shownTime(d), line: d.line, tone: toneOf(d), route: line(answers[i]), path: answers[i].path, ahead: answers[i].ahead_path,
   }).filter(Boolean);
-  const route = routes[0]?.length > 1 ? routes[0] : null;
+  const own = answers[0];
+  const route = line(own);
   if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
   if (!configured) return <VehicleNote>{t("Livepositioner är inte aktiverade.")}</VehicleNote>;
   if (!marks.length && !route && failed) return <VehicleNote>{t("Kunde inte hämta fordonets position. Försöker igen.")}</VehicleNote>;
@@ -212,7 +216,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
-          <VehicleMap vehicles={marks} route={route} path={paths[0]} aheadPath={aheads[0]} tone={toneOf(departure)} stop={stops[0] ? { ...stop, ...stops[0] } : stop} />
+          <VehicleMap vehicles={marks} route={route} path={own?.path} aheadPath={own?.ahead_path} tone={toneOf(departure)} stop={own?.stop ? { ...stop, ...own.stop } : stop} />
         </MapBox>
       </div>
       {route && (
@@ -241,7 +245,8 @@ const TripMapLive = ({ legs }) => {
       ? { at: stops.map((s) => s.time), platform_id: stops.map((s) => s.platform_id) }
       : null;
   });
-  const { vehicles, loaded, configured, failed } = useVehicles(requests);
+  const { answers, loaded, configured, failed } = useVehicles(requests);
+  const vehicles = answers.map((a) => a?.vehicle || null);
   const live = vehicles.filter((v, i) => v && legs[i]?.path).length; // the map draws a vehicle only on a leg with a path
   const status = !requests.some(Boolean) ? null
     : !loaded ? t("Letar efter fordonen...")
@@ -1243,9 +1248,9 @@ const Home = () => {
                       )}
                     </div>
                   ) : (
-                    filteredDepartures.map((dep, i) => (
+                    filteredDepartures.map((dep) => (
                       <DepartureRow
-                        key={`${dep.line}-${dep.destination}-${i}`}
+                        key={`${dep.line}-${dep.destination}-${dep.scheduled}`} // not the index: rows move up as departures leave
                         departure={dep}
                         siblings={filteredDepartures.filter((d) => d.line === dep.line && d.destination === dep.destination)}
                         isAlerted={hasAlert(selectedStop.id, dep)}

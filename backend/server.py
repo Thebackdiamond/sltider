@@ -755,7 +755,9 @@ async def plan_trip(
         raise HTTPException(status_code=502, detail="Failed to connect to SL API")
 
     # SL returns at most 3 and its batches overlap, so ask from just past them (just before, when arriving by a time)
-    trips = unique_trips(journeys, modes)
+    # "leave now": SL starts its list a minute or two early, so trips that have already left are skipped
+    after = None if (date or time) or arrive else datetime.now(ZoneInfo("Europe/Stockholm"))
+    trips = unique_trips(journeys, modes, after)
     for _ in range(2):
         if len(journeys) < 3 or len(trips) >= 6:
             break
@@ -769,7 +771,7 @@ async def plan_trip(
             logger.warning(f"Further trip request skipped: {exc!r}")  # what we have still stands
             break
         journeys = more + journeys if arrive else journeys + more
-        count, trips = len(trips), unique_trips(journeys, modes)
+        count, trips = len(trips), unique_trips(journeys, modes, after)
         if len(trips) == count:
             break
     trips = trips[-6:] if arrive else trips[:6]
@@ -780,10 +782,19 @@ async def plan_trip(
     return TripPlanResponse(trips=trips)
 
 
-def unique_trips(journeys: list, modes: Optional[set] = None) -> List[Trip]:
-    """Parsed trips without repeats; with `modes`, only trips whose every ride (not walk) is one of them."""
+def leaves(journey: dict) -> Optional[datetime]:
+    """When a journey starts (its live time when SL has one), or None when it does not say."""
+    origin = ((journey.get("legs") or [{}])[0]).get("origin") or {}
+    when = origin.get("departureTimeEstimated") or origin.get("departureTimePlanned")
+    return to_stockholm(when) if when else None
+
+
+def unique_trips(journeys: list, modes: Optional[set] = None, after: Optional[datetime] = None) -> List[Trip]:
+    """Parsed trips without repeats; with `modes`, only trips whose every ride (not walk) is one of them;
+    with `after`, only trips that leave then or later."""
     trips, seen = [], set()
-    for trip in filter(None, map(parse_journey, journeys)):
+    kept = (j for j in journeys if not after or (leaves(j) or after) >= after)
+    for trip in filter(None, map(parse_journey, kept)):
         if modes and any(l.line and l.transport_mode not in modes for l in trip.legs):
             continue
         key = (trip.departure_time, trip.arrival_time, tuple(l.line for l in trip.legs))
@@ -919,6 +930,7 @@ async def _load_realtime():
             "lat": e.vehicle.position.latitude,
             "lon": e.vehicle.position.longitude,
             "bearing": e.vehicle.position.bearing,
+            "speed": e.vehicle.position.speed,  # m/s: the map moves the vehicle on between reports
             "timestamp": e.vehicle.timestamp,
         }
         for e in vehicles.entity
@@ -1049,7 +1061,7 @@ async def vehicle_position(
         path = RAIL_LINES[line] if ahead else None
         # the stop point itself (the board's stop is centred on the whole station, which can be a metro hall away from the bus stop)
         stop = all_gids["place"].get(gids.get(ids[0]))
-        return {"vehicle": vehicle, "route": route, "path": path, "ahead_path": ahead, "stop": stop, "poll": poll, "configured": True}
+        return {"vehicle": vehicle, "route": route, "path": path, "ahead_path": ahead, "stop": stop, "poll": poll, "now": time.time(), "configured": True}
 
     route = None  # the first matched trip's line, even when its vehicle is not reporting
     for ident, when in zip(ids, whens):

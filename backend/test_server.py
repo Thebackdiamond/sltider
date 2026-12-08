@@ -385,7 +385,7 @@ def test_trips_fetches_a_second_batch_after_the_first_three(monkeypatch):
         return {"legs": [{"origin": {"departureTimePlanned": iso}, "destination": {"arrivalTimePlanned": iso},
                           "transportation": {"disassembledName": "10", "product": {"name": "Tunnelbana"}}}]}
 
-    batches = {None: ["18:00", "18:05", "18:10"], "1811": ["18:10", "18:15", "18:20", "18:25"]}
+    batches = {"1800": ["18:00", "18:05", "18:10"], "1811": ["18:10", "18:15", "18:20", "18:25"]}
     sent = []
 
     class Resp:
@@ -401,7 +401,7 @@ def test_trips_fetches_a_second_batch_after_the_first_three(monkeypatch):
             return Resp({"journeys": [journey(t) for t in batches[params.get("itd_time")]]})
 
     monkeypatch.setattr(server, "_client", Client())
-    got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips
+    got = asyncio.run(server.plan_trip("a", "b", "2026-12-08", "18:00", "departure", None)).trips
     assert [t.departure_time for t in got] == ["18:00", "18:05", "18:10", "18:15", "18:20", "18:25"]
     assert sent[1]["itd_date"] == "20261208" and sent[1]["itd_trip_date_time_dep_arr"] == "dep"
 
@@ -424,3 +424,42 @@ def test_trips_keep_only_the_chosen_modes(monkeypatch):
     monkeypatch.setattr(server, "_client", Client())
     got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", "BUS")).trips
     assert [[l.line for l in t.legs if l.line] for t in got] == [["4"]]
+
+
+def journey_at(dep, arr=None):
+    """A one-leg metro journey leaving at `dep` and arriving at `arr` (datetimes)."""
+    iso = lambda d: d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"legs": [{"origin": {"departureTimePlanned": iso(dep)}, "destination": {"arrivalTimePlanned": iso(arr or dep)},
+                      "transportation": {"disassembledName": "10", "product": {"name": "Tunnelbana"}}}]}
+
+
+class FakePlanner:
+    """Answers each SL request from `batches`, keyed by the itd_time it was asked for; records the requests."""
+    def __init__(self, batches):
+        self.batches, self.sent = batches, []
+
+    async def get(self, url, params=None, **k):
+        self.sent.append(params)
+        body = {"journeys": self.batches.get(params.get("itd_time"), [])}
+        return type("Resp", (), {"status_code": 200, "json": lambda self: body})()
+
+
+def test_arrive_by_puts_the_earlier_batch_first_and_keeps_the_latest_six(monkeypatch):
+    stockholm = server.ZoneInfo("Europe/Stockholm")
+    at = lambda hhmm: datetime(2026, 12, 8, *map(int, hhmm.split(":")), tzinfo=stockholm)
+    arrive = lambda a: journey_at(at(a) - timedelta(minutes=5), at(a))
+    # SL answers "arrive by 18:00" with trips arriving 17:50-18:00, then (asked by 17:49) 17:35-17:50
+    fake = FakePlanner({"1800": [arrive(t) for t in ("17:50", "17:55", "18:00")],
+                        "1749": [arrive(t) for t in ("17:35", "17:40", "17:45", "17:50")]})
+    monkeypatch.setattr(server, "_client", fake)
+    got = asyncio.run(server.plan_trip("a", "b", "2026-12-08", "18:00", "arrival", None)).trips
+    assert [t.arrival_time for t in got] == ["17:35", "17:40", "17:45", "17:50", "17:55", "18:00"]
+    assert fake.sent[0]["itd_trip_date_time_dep_arr"] == "arr" and fake.sent[1]["itd_time"] == "1749"
+
+
+def test_leave_now_skips_trips_that_have_already_left(monkeypatch):
+    now = datetime.now(timezone.utc)
+    fake = FakePlanner({None: [journey_at(now - timedelta(minutes=2)), journey_at(now + timedelta(minutes=3))]})
+    monkeypatch.setattr(server, "_client", fake)
+    got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips
+    assert len(got) == 1 and got[0].departure_time == server.format_time((now + timedelta(minutes=3)).isoformat())

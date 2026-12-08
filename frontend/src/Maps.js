@@ -1,6 +1,7 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { smooth } from "@/lib/smooth";
+import { drift } from "@/lib/drift";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle } from "react-leaflet";
 import L from "leaflet";
 
@@ -59,10 +60,38 @@ const vehicleIcon = (v, selected) => {
       });
 };
 
-const Vehicle = ({ vehicle, selected, onSelect }) => (
+const STILL = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+// Between reports the vehicle moves on at its reported speed (lib/drift); a new report is glided to over a second
+// (jumped to when the user prefers less motion), so a correction does not teleport it
+const useDriftedPosition = (vehicle) => {
+  const shown = useRef(null);
+  const [pos, setPos] = useState([vehicle.lat, vehicle.lon]);
+  useEffect(() => {
+    const from = shown.current;
+    const start = Date.now();
+    const dir = heading(vehicle);
+    const tick = () => {
+      const g = drift(vehicle, Date.now() / 1000 + (vehicle.skew || 0), vehicle.ahead, dir); // by the server clock
+      const k = !from || STILL ? 1 : Math.min((Date.now() - start) / 1000, 1);
+      shown.current = [from ? from[0] + (g[0] - from[0]) * k : g[0], from ? from[1] + (g[1] - from[1]) * k : g[1]];
+      setPos(shown.current);
+    };
+    tick();
+    const id = setInterval(tick, STILL ? 1000 : 200);
+    return () => clearInterval(id);
+  }, [vehicle.lat, vehicle.lon, vehicle.timestamp, vehicle.ahead, vehicle.skew]);
+  return pos;
+};
+
+const Vehicle = ({ vehicle, selected, onSelect }) => {
+  const pos = useDriftedPosition(vehicle);
+  // the same icon object while nothing on it changes: a new one would rebuild the marker five times a second
+  const icon = useMemo(() => vehicleIcon(vehicle, selected), [heading(vehicle), vehicle.bearing, vehicle.line, vehicle.tone, selected]);
+  return (
   <Marker
-    position={[vehicle.lat, vehicle.lon]}
-    icon={vehicleIcon(vehicle, selected)}
+    position={pos}
+    icon={icon}
     zIndexOffset={selected ? 1500 : 1000}
     title={vehicle.line ? `${vehicle.line}` : "Fordon"}
     eventHandlers={onSelect ? { click: onSelect } : undefined}
@@ -71,7 +100,8 @@ const Vehicle = ({ vehicle, selected, onSelect }) => (
       ? <Tooltip permanent direction="right" offset={[18, 0]} className="map-label">{vehicle.label}</Tooltip>
       : <Tooltip permanent direction="top" offset={[0, -14]}>{vehicle.label}</Tooltip>)}
   </Marker>
-);
+  );
+};
 
 export const TripMap = ({ legs, vehicles = [] }) => {
   const drawn = legs.filter((l) => l.origin_lat && l.origin_lon && l.dest_lat && l.dest_lon);
