@@ -13,11 +13,13 @@ self.addEventListener("fetch", (e) => {
   const key = e.request.mode === "navigate" ? "/" : e.request;
   e.respondWith(
     fetch(e.request)
-      .then((res) => {
+      .then(async (res) => {
         if (res.ok) {
+          // a fresh page starts a fresh cache: files of older deploys (new hashes) are dropped, not kept forever.
+          // Emptied before the page is handed over, so the files it loads next are not wiped after being saved.
+          if (key === "/") await caches.delete(CACHE);
           const copy = res.clone();
-          // a fresh page starts a fresh cache: files of older deploys (new hashes) are dropped, not kept forever
-          (key === "/" ? caches.delete(CACHE) : Promise.resolve()).then(() => caches.open(CACHE)).then((c) => c.put(key, copy));
+          caches.open(CACHE).then((c) => c.put(key, copy));
         }
         return res;
       })

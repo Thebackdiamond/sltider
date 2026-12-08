@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useDismiss } from "@/lib/useDismiss";
-import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled } from "@/lib/departures";
+import { alertKey, closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts } from "@/lib/departures";
 import { t, LANG, switchLang } from "@/lib/i18n";
 import { stopParam, stopFromParam } from "@/lib/url";
 import {
@@ -45,6 +45,20 @@ axios.defaults.timeout = 20000;
 // Storage can be full or blocked (some private modes): losing a saved item must not crash the page
 const saveLocal = (key, value) => {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
+};
+
+// A list kept in localStorage: [value, save]. `save` takes the new value or a function of the old one;
+// `prepare` cleans what was stored before it is used.
+const useStored = (key, prepare = (v) => v) => {
+  const [value, setValue] = useState(() => {
+    try { return prepare(JSON.parse(localStorage.getItem(key)) || []); } catch { return []; }
+  });
+  const save = useCallback((next) => setValue((prev) => {
+    const v = typeof next === "function" ? next(prev) : next;
+    if (v !== prev) saveLocal(key, v);
+    return v;
+  }), [key]);
+  return [value, save];
 };
 
 const TRANSPORT_MODES = [
@@ -404,26 +418,18 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
 
 // Favorites hook
 const useFavorites = () => {
-  const [favorites, setFavorites] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("sl-favorites") || "[]");
-    } catch { return []; }
-  });
+  const [favorites, setFavorites] = useStored("sl-favorites");
 
   const addFavorite = useCallback((stop) => {
     if (favorites.some((f) => f.id === stop.id)) return;
-    const updated = [...favorites, stop];
-    setFavorites(updated);
-    saveLocal("sl-favorites", updated);
+    setFavorites([...favorites, stop]);
     toast.success(t("{0} tillagd i favoriter", stop.name));
-  }, [favorites]);
+  }, [favorites, setFavorites]);
 
   const removeFavorite = useCallback((stopId) => {
-    const updated = favorites.filter((f) => f.id !== stopId);
-    setFavorites(updated);
-    saveLocal("sl-favorites", updated);
+    setFavorites(favorites.filter((f) => f.id !== stopId));
     toast.info(t("Borttagen från favoriter"));
-  }, [favorites]);
+  }, [favorites, setFavorites]);
 
   const isFavorite = useCallback((stopId) => favorites.some((f) => f.id === stopId), [favorites]);
   return { favorites, addFavorite, removeFavorite, isFavorite };
@@ -432,14 +438,8 @@ const useFavorites = () => {
 // Recent searches hook
 // Journeys searched before: the latest few, plus the ones the user starred
 const useRoutes = () => {
-  const [routes, setRoutes] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("sl-routes") || "[]"); } catch { return []; }
-  });
-  const save = (next) => {
-    const keep = [...next.filter((r) => r.fav), ...next.filter((r) => !r.fav).slice(0, 5)];
-    saveLocal("sl-routes", keep);
-    setRoutes(keep);
-  };
+  const [routes, setRoutes] = useStored("sl-routes");
+  const save = (next) => setRoutes([...next.filter((r) => r.fav), ...next.filter((r) => !r.fav).slice(0, 5)]);
   const slim = ({ id, global_id, name, locality }) => ({ id, global_id, name, locality });
   const keyOf = (from, to) => `${from.id}-${to.id}`;
   const addRoute = (from, to) => {
@@ -463,22 +463,9 @@ const useRoutes = () => {
 };
 
 const useRecentSearches = () => {
-  const [recents, setRecents] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("sl-recent-searches") || "[]");
-    } catch { return []; }
-  });
-
-  const addRecent = useCallback((stop) => {
-    const updated = [stop, ...recents.filter((r) => r.id !== stop.id)].slice(0, 8);
-    setRecents(updated);
-    saveLocal("sl-recent-searches", updated);
-  }, [recents]);
-
-  const clearRecents = useCallback(() => {
-    setRecents([]);
-    saveLocal("sl-recent-searches", []);
-  }, []);
+  const [recents, setRecents] = useStored("sl-recent-searches");
+  const addRecent = useCallback((stop) => setRecents((prev) => [stop, ...prev.filter((r) => r.id !== stop.id)].slice(0, 8)), [setRecents]);
+  const clearRecents = useCallback(() => setRecents([]), [setRecents]);
 
   return { recents, addRecent, clearRecents };
 };
@@ -613,10 +600,7 @@ const useNotifications = () => {
   const [permission, setPermission] = useState(
     typeof Notification !== "undefined" ? Notification.permission : "denied"
   );
-  const [alerts, setAlerts] = useState(() => {
-    try { return JSON.parse(localStorage.getItem("sl-alerts") || "[]"); }
-    catch { return []; }
-  });
+  const [alerts, setAlerts] = useStored("sl-alerts", (stored) => liveAlerts(stored, Date.now()));
 
   const requestPermission = useCallback(async () => {
     if (typeof Notification === "undefined") return "denied";
@@ -625,41 +609,42 @@ const useNotifications = () => {
     return perm;
   }, []);
 
-  const addAlert = useCallback((stopId, stopName, line, destination, mode) => {
-    const key = `${stopId}-${line}-${destination}`;
+  const addAlert = useCallback((stopId, stopName, { line, destination, transport_mode: mode, scheduled }) => {
+    const key = alertKey(stopId, { line, destination, scheduled });
     if (alerts.some((a) => a.key === key)) return;
-    const updated = [...alerts, { key, stopId, stopName, line, destination, mode, createdAt: Date.now() }];
-    setAlerts(updated);
-    saveLocal("sl-alerts", updated);
+    setAlerts([...alerts, { key, stopId, stopName, line, destination, mode, scheduled }]);
     toast.success(t("Bevakning på för linje {0} → {1}", line, destination));
-  }, [alerts]);
+  }, [alerts, setAlerts]);
 
   const removeAlert = useCallback((key) => {
-    const updated = alerts.filter((a) => a.key !== key);
-    setAlerts(updated);
-    saveLocal("sl-alerts", updated);
+    setAlerts(alerts.filter((a) => a.key !== key));
     toast.info(t("Bevakning borttagen"));
-  }, [alerts]);
+  }, [alerts, setAlerts]);
 
-  const hasAlert = useCallback((stopId, line, destination) => {
-    const key = `${stopId}-${line}-${destination}`;
-    return alerts.some((a) => a.key === key);
-  }, [alerts]);
+  const hasAlert = useCallback((stopId, dep) => alerts.some((a) => a.key === alertKey(stopId, dep)), [alerts]);
 
   const seen = useRef(new Set());
 
   // Poll every watched stop, not only the one on screen. Works while the app is open.
   useEffect(() => {
     if (permission !== "granted" || alerts.length === 0) return;
+    // a watch that fired, or whose departure is long gone, is removed
+    const drop = (keys) => setAlerts((prev) => {
+      const next = liveAlerts(prev, Date.now()).filter((a) => !keys.includes(a.key));
+      return next.length === prev.length ? prev : next;
+    });
     const check = () => {
+      drop([]);
       [...new Set(alerts.map((a) => a.stopId))].forEach(async (stopId) => {
         try {
           const { data } = await axios.get(`${API}/departures/${stopId}`);
-          dueAlerts(alerts, stopId, data.departures || [], seen.current).forEach((dep) => {
+          const due = dueAlerts(alerts, stopId, data.departures || [], seen.current);
+          due.forEach((dep) => {
             const title = t("Linje {0} → {1}", dep.line, dep.destination);
             const body = t("Avgår {0} från {1}", dep.display_time === "Nu" ? t("Nu") : dep.display_time, alerts.find((a) => a.stopId === stopId).stopName);
-            notify(title, body, `${stopId}-${dep.line}-${dep.scheduled}`);
+            notify(title, body, alertKey(stopId, dep));
           });
+          if (due.length) drop(due.map((dep) => alertKey(stopId, dep)));
         } catch (e) {
           console.error("Alert check failed:", e);
         }
@@ -668,7 +653,7 @@ const useNotifications = () => {
     check();
     const interval = setInterval(check, 15000);
     return () => clearInterval(interval);
-  }, [alerts, permission]);
+  }, [alerts, permission, setAlerts]);
 
   return { permission, alerts, requestPermission, addAlert, removeAlert, hasAlert };
 };
@@ -839,16 +824,15 @@ const Home = () => {
   };
 
   const toggleAlert = async (dep) => {
-    const { line, destination, transport_mode } = dep;
-    if (hasAlert(selectedStop.id, line, destination)) {
-      removeAlert(`${selectedStop.id}-${line}-${destination}`);
+    if (hasAlert(selectedStop.id, dep)) {
+      removeAlert(alertKey(selectedStop.id, dep));
       return;
     }
     if (notifPerm !== "granted" && (await requestPermission()) !== "granted") {
       toast.error(t("Tillåt notiser i webbläsaren för att bevaka avgångar"));
       return;
     }
-    addAlert(selectedStop.id, selectedStop.name, line, destination, transport_mode);
+    addAlert(selectedStop.id, selectedStop.name, dep);
   };
 
   // Fetch nearby stops
@@ -861,67 +845,60 @@ const Home = () => {
     
     setIsLoadingNearby(true);
     setLocationError(null);
-    
-    try {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          try {
-            const { latitude, longitude } = position.coords;
-            setUserLocation({ lat: latitude, lon: longitude });
-            
-            const response = await axios.get(`${API}/nearby`, {
-              params: { lat: latitude, lon: longitude, radius: 1000 },
-            });
-            
-            setNearbyStops(response.data.stops || []);
-            if (response.data.stops?.length === 0) {
-              toast.info(t("Inga hållplatser hittades i närheten"));
-            } else {
-              toast.success(t("Hittade {0} hållplatser", response.data.stops.length));
-              setNearbyView("list"); // Default to list view
-            }
-          } catch (error) {
-            console.error('Nearby stops error:', error);
-            toast.error(t("Kunde inte hämta hållplatser i närheten"));
-            setLocationError(t("Kunde inte hämta hållplatser"));
-          } finally {
-            setIsLoadingNearby(false);
-          }
-        },
-        (error) => {
-          console.error('Geolocation error:', error);
-          let errorMessage = t("Kunde inte hämta din position.");
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          const { latitude, longitude } = position.coords;
+          setUserLocation({ lat: latitude, lon: longitude });
           
-          switch(error.code) {
-            case error.PERMISSION_DENIED:
-              errorMessage = t("Platsåtkomst nekades. Tillåt platsåtkomst i webbläsaren.");
-              break;
-            case error.POSITION_UNAVAILABLE:
-              errorMessage = t("Din position kan inte hämtas just nu. Försök igen.");
-              break;
-            case error.TIMEOUT:
-              errorMessage = t("Det tog för lång tid att hämta din position. Försök igen.");
-              break;
-            default:
-              errorMessage = t("Okänt fel vid hämtning av position.");
-          }
+          const response = await axios.get(`${API}/nearby`, {
+            params: { lat: latitude, lon: longitude, radius: 1000 },
+          });
           
-          setLocationError(errorMessage);
-          toast.error(errorMessage);
+          setNearbyStops(response.data.stops || []);
+          if (response.data.stops?.length === 0) {
+            toast.info(t("Inga hållplatser hittades i närheten"));
+          } else {
+            toast.success(t("Hittade {0} hållplatser", response.data.stops.length));
+            setNearbyView("list"); // Default to list view
+          }
+        } catch (error) {
+          console.error('Nearby stops error:', error);
+          toast.error(t("Kunde inte hämta hållplatser i närheten"));
+          setLocationError(t("Kunde inte hämta hållplatser"));
+        } finally {
           setIsLoadingNearby(false);
-        },
-        { 
-          enableHighAccuracy: false, // Changed to false for better compatibility
-          timeout: 15000, // Increased timeout
-          maximumAge: 60000 // Allow cached positions
         }
-      );
-    } catch (error) {
-      console.error('Geolocation API error:', error);
-      setLocationError(t("Geolokalisering misslyckades"));
-      toast.error(t("Geolokalisering misslyckades"));
-      setIsLoadingNearby(false);
-    }
+      },
+      (error) => {
+        console.error('Geolocation error:', error);
+        let errorMessage = t("Kunde inte hämta din position.");
+        
+        switch(error.code) {
+          case error.PERMISSION_DENIED:
+            errorMessage = t("Platsåtkomst nekades. Tillåt platsåtkomst i webbläsaren.");
+            break;
+          case error.POSITION_UNAVAILABLE:
+            errorMessage = t("Din position kan inte hämtas just nu. Försök igen.");
+            break;
+          case error.TIMEOUT:
+            errorMessage = t("Det tog för lång tid att hämta din position. Försök igen.");
+            break;
+          default:
+            errorMessage = t("Okänt fel vid hämtning av position.");
+        }
+        
+        setLocationError(errorMessage);
+        toast.error(errorMessage);
+        setIsLoadingNearby(false);
+      },
+      { 
+        enableHighAccuracy: false, // Changed to false for better compatibility
+        timeout: 15000, // Increased timeout
+        maximumAge: 60000 // Allow cached positions
+      }
+    );
   };
 
   // Plan trip
@@ -1271,7 +1248,7 @@ const Home = () => {
                         key={`${dep.line}-${dep.destination}-${i}`}
                         departure={dep}
                         siblings={filteredDepartures.filter((d) => d.line === dep.line && d.destination === dep.destination)}
-                        isAlerted={hasAlert(selectedStop.id, dep.line, dep.destination)}
+                        isAlerted={hasAlert(selectedStop.id, dep)}
                         onToggleAlert={toggleAlert}
                         stop={selectedStop}
                       />
@@ -1592,7 +1569,7 @@ const Home = () => {
                         <LineBadge line={alert.line} mode={alert.mode} />
                         <div>
                           <p className="text-foreground text-sm">{alert.destination}</p>
-                          <p className="text-muted-foreground text-xs">{alert.stopName}</p>
+                          <p className="text-muted-foreground text-xs">{alert.stopName} · {new Date(alert.scheduled).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" })}</p>
                         </div>
                       </div>
                       <button onClick={() => removeAlert(alert.key)}

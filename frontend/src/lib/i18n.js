@@ -59,7 +59,6 @@ const EN = {
   "Din position kan inte hämtas just nu. Försök igen.": "Your position isn't available right now. Try again.",
   "Det tog för lång tid att hämta din position. Försök igen.": "Getting your position took too long. Try again.",
   "Okänt fel vid hämtning av position.": "Unknown error getting your position.",
-  "Geolokalisering misslyckades": "Geolocation failed",
   "Välj både start och mål": "Choose both origin and destination",
   "Inga resor hittades": "No journeys found",
   "Ingen kontakt": "No connection",

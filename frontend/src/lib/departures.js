@@ -3,17 +3,21 @@ const DUE = ["Nu", "1 min", "2 min", "3 min"];
 export const isCancelled = (dep) =>
   dep.state === "CANCELLED" || (dep.deviations || []).some((m) => /^inställd/i.test(m));
 
+// A watch is one departure: the stop, the line and its scheduled time
+export const alertKey = (stopId, dep) => `${stopId}-${dep.line}-${dep.destination}-${dep.scheduled}`;
+
 // Watched departures that are about to leave and have not been announced. Adds them to `seen`.
 export const dueAlerts = (alerts, stopId, departures, seen) =>
   departures.filter((dep) => {
     if (isCancelled(dep) || !DUE.includes(dep.display_time)) return false;
-    const key = `${stopId}-${dep.line}-${dep.destination}`;
-    if (!alerts.some((a) => a.key === key)) return false;
-    const id = `${key}-${dep.scheduled}`;
-    if (seen.has(id)) return false;
-    seen.add(id);
+    const key = alertKey(stopId, dep);
+    if (!alerts.some((a) => a.key === key) || seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
+
+// Watches still worth keeping: an hour after its scheduled time a departure is long gone (or never came)
+export const liveAlerts = (alerts, now) => alerts.filter((a) => a.scheduled && Date.parse(a.scheduled) > now - 3600e3);
 
 // "YYYY-MM-DD" of the device's local day
 export const dayKey = (now) =>

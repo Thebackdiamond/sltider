@@ -376,3 +376,51 @@ def test_short_site_id_is_planned_as_global_id():
     assert server.global_stop_id("221") == "9091001000000221"
     assert server.global_stop_id("9091001000009001") == "9091001000009001"
     assert server.global_stop_id("Sveavägen 1") == "Sveavägen 1"
+
+
+def test_trips_fetches_a_second_batch_after_the_first_three(monkeypatch):
+    def journey(dep):  # dep: "HH:MM" Stockholm, winter time
+        h, m = map(int, dep.split(":"))
+        iso = f"2026-12-08T{h - 1:02d}:{m:02d}:00Z"
+        return {"legs": [{"origin": {"departureTimePlanned": iso}, "destination": {"arrivalTimePlanned": iso},
+                          "transportation": {"disassembledName": "10", "product": {"name": "Tunnelbana"}}}]}
+
+    batches = {None: ["18:00", "18:05", "18:10"], "1811": ["18:10", "18:15", "18:20", "18:25"]}
+    sent = []
+
+    class Resp:
+        status_code = 200
+        def __init__(self, body):
+            self.body = body
+        def json(self):
+            return self.body
+
+    class Client:
+        async def get(self, url, params=None, **k):
+            sent.append(params)
+            return Resp({"journeys": [journey(t) for t in batches[params.get("itd_time")]]})
+
+    monkeypatch.setattr(server, "_client", Client())
+    got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips
+    assert [t.departure_time for t in got] == ["18:00", "18:05", "18:10", "18:15", "18:20", "18:25"]
+    assert sent[1]["itd_date"] == "20261208" and sent[1]["itd_trip_date_time_dep_arr"] == "dep"
+
+
+def test_trips_keep_only_the_chosen_modes(monkeypatch):
+    def leg(product, line):
+        return {"transportation": {"product": {"name": product}, "disassembledName": line}}
+    walk = {"transportation": {"product": {"name": "footpath"}}, "origin": {"name": "A"}, "destination": {"name": "B"}}
+    journeys = [{"legs": [walk, leg("Buss", "4")]}, {"legs": [leg("Tunnelbana", "13")]}, {"legs": [leg("Buss", "4"), leg("Tunnelbana", "13")]}]
+
+    class Resp:
+        status_code = 200
+        def json(self):
+            return {"journeys": journeys}
+
+    class Client:
+        async def get(self, *a, **k):
+            return Resp()
+
+    monkeypatch.setattr(server, "_client", Client())
+    got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", "BUS")).trips
+    assert [[l.line for l in t.legs if l.line] for t in got] == [["4"]]

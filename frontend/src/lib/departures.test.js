@@ -1,7 +1,7 @@
-import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled } from "./departures";
+import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts } from "./departures";
 
 const dep = { line: "13", destination: "Norsborg", scheduled: "2026-01-01T10:00:00", display_time: "3 min" };
-const alerts = [{ key: "9001-13-Norsborg" }];
+const alerts = [{ key: "9001-13-Norsborg-2026-01-01T10:00:00" }];
 
 test("a watched departure is announced once as it counts down", () => {
   const seen = new Set();
@@ -13,7 +13,14 @@ test("unwatched, distant and cancelled departures are not announced", () => {
   expect(dueAlerts(alerts, "9002", [dep], new Set())).toHaveLength(0);
   expect(dueAlerts(alerts, "9001", [{ ...dep, display_time: "9 min" }], new Set())).toHaveLength(0);
   expect(dueAlerts(alerts, "9001", [{ ...dep, state: "CANCELLED" }], new Set())).toHaveLength(0);
+  expect(dueAlerts(alerts, "9001", [{ ...dep, scheduled: "2026-01-01T10:07:00" }], new Set())).toHaveLength(0); // the next bus on the line
   expect(isCancelled({ deviations: ["Inställd"] })).toBe(true);
+});
+
+test("a watch is dropped an hour after its departure, and old watches without a time at once", () => {
+  const now = Date.parse("2026-01-01T10:30:00");
+  const kept = [{ scheduled: "2026-01-01T10:00:00" }];
+  expect(liveAlerts([...kept, { scheduled: "2026-01-01T09:00:00" }, { key: "9001-13-Norsborg" }], now)).toEqual(kept);
 });
 
 test("a metro station a little further away beats the nearest bus stop", () => {

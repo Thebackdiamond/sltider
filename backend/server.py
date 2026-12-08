@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, timedelta
 import httpx
 from zoneinfo import ZoneInfo
 from google.transit import gtfs_realtime_pb2
@@ -214,36 +214,36 @@ BLUE_BUSES = {"1", "2", "3", "4", "5", "6", "172", "173", "175", "176", "177", "
 
 # Curated station dataset with synonyms and popularity weights
 STATION_DATA = [
-    {"name": "T-Centralen", "mode": "Tunnelbana", "weight": 100, "keywords": ["centralen", "t-cen", "tcen", "tcentralen", "sergels torg", "åhléns city", "vasagatan"]},
-    {"name": "Stockholm City", "mode": "Pendeltåg", "weight": 95, "keywords": ["centralstation", "centralen", "t-centralen", "stockholm c", "stockholmc"]},
-    {"name": "Slussen", "mode": "Tunnelbana", "weight": 85, "keywords": ["södermalmstorg", "katarinahissen", "gamla stan", "söder"]},
-    {"name": "Gullmarsplan", "mode": "Tunnelbana, Tvärbana", "weight": 80, "keywords": ["söderort", "johanneshov", "mårtensdal", "bytesterminal"]},
-    {"name": "Odenplan", "mode": "Tunnelbana, Pendeltåg", "weight": 75, "keywords": ["vasastan", "oden", "odenplan plaza"]},
-    {"name": "Fridhemsplan", "mode": "Tunnelbana", "weight": 70, "keywords": ["kungsholmen", "västermalmsgallerian", "s:t eriksplan"]},
-    {"name": "Hötorget", "mode": "Tunnelbana", "weight": 68, "keywords": ["kungsgatan", "sveavägen", "konserthuset", "filmstaden"]},
-    {"name": "Liljeholmen", "mode": "Tunnelbana, Tvärbana", "weight": 65, "keywords": ["liljeholmstorget", "trekanten"]},
-    {"name": "Östermalmstorg", "mode": "Tunnelbana", "weight": 65, "keywords": ["stureplan", "biblioteksgatan", "saluhallen", "östermalm"]},
-    {"name": "Medborgarplatsen", "mode": "Tunnelbana", "weight": 62, "keywords": ["medis", "söderhallarna", "götgatan", "björns trädgård"]},
-    {"name": "Skanstull", "mode": "Tunnelbana", "weight": 60, "keywords": ["ringvägen", "ringen", "eriksdal", "söder"]},
-    {"name": "Solna", "mode": "Pendeltåg, Tvärbana", "weight": 60, "keywords": ["mall of scandinavia", "mos", "strawberry arena", "friends"]},
-    {"name": "Alvik", "mode": "Tunnelbana, Tvärbana, Nockebybanan", "weight": 58, "keywords": ["traneberg", "bromma", "tvärbanan"]},
-    {"name": "Sundbyberg", "mode": "Tunnelbana, Pendeltåg, Tvärbana", "weight": 55, "keywords": ["sumpan", "marabouparken", "sturegatan"]},
-    {"name": "Tekniska högskolan", "mode": "Tunnelbana, Roslagsbanan", "weight": 55, "keywords": ["kth", "östra station", "roslagsbanan", "valhallavägen"]},
-    {"name": "Flemingsberg", "mode": "Pendeltåg", "weight": 50, "keywords": ["södertörns högskola", "karolinska huddinge", "huddinge sjukhus"]},
-    {"name": "Älvsjö", "mode": "Pendeltåg", "weight": 50, "keywords": ["stockholmsmässan", "mässan"]},
-    {"name": "Danderyds sjukhus", "mode": "Tunnelbana", "weight": 48, "keywords": ["ds", "sjukhuset", "danderyd", "bussterminal"]},
-    {"name": "Globen", "mode": "Tunnelbana", "weight": 45, "keywords": ["tele2 arena", "avicii arena", "slakthusområdet"]},
-    {"name": "Södertälje centrum", "mode": "Pendeltåg", "weight": 45, "keywords": ["södertälje", "kringlan", "tom tits"]},
-    {"name": "Ropsten", "mode": "Tunnelbana, Lidingöbanan", "weight": 45, "keywords": ["värtahamnen", "lidingö", "hjorthagen", "värtan"]},
-    {"name": "Täby centrum", "mode": "Roslagsbanan", "weight": 40, "keywords": ["täby c", "täby", "tibble"]},
-    {"name": "Universitetet", "mode": "Tunnelbana, Roslagsbanan", "weight": 40, "keywords": ["stockholms universitet", "su", "frescati"]},
-    {"name": "Kista", "mode": "Tunnelbana", "weight": 40, "keywords": ["kista galleria", "kistamässan", "silicon valley"]},
-    {"name": "Skärholmen", "mode": "Tunnelbana", "weight": 38, "keywords": ["skhlm", "skärholmen c", "kungens kurva"]},
-    {"name": "Vällingby", "mode": "Tunnelbana", "weight": 35, "keywords": ["vällingby c", "vällingby centrum"]},
-    {"name": "Jakobsberg", "mode": "Pendeltåg", "weight": 35, "keywords": ["jakan", "barkarby"]},
-    {"name": "Märsta", "mode": "Pendeltåg", "weight": 35, "keywords": ["arlanda", "sigtuna buss"]},
-    {"name": "Farsta strand", "mode": "Tunnelbana, Pendeltåg", "weight": 30, "keywords": ["farsta"]},
-    {"name": "Nynäshamn", "mode": "Pendeltåg", "weight": 20, "keywords": ["nynäs", "gotlandsfärjan", "färjeterminal"]},
+    {"name": "T-Centralen", "weight": 100, "keywords": ["centralen", "t-cen", "tcen", "tcentralen", "sergels torg", "åhléns city", "vasagatan"]},
+    {"name": "Stockholm City", "weight": 95, "keywords": ["centralstation", "centralen", "t-centralen", "stockholm c", "stockholmc"]},
+    {"name": "Slussen", "weight": 85, "keywords": ["södermalmstorg", "katarinahissen", "gamla stan", "söder"]},
+    {"name": "Gullmarsplan", "weight": 80, "keywords": ["söderort", "johanneshov", "mårtensdal", "bytesterminal"]},
+    {"name": "Odenplan", "weight": 75, "keywords": ["vasastan", "oden", "odenplan plaza"]},
+    {"name": "Fridhemsplan", "weight": 70, "keywords": ["kungsholmen", "västermalmsgallerian", "s:t eriksplan"]},
+    {"name": "Hötorget", "weight": 68, "keywords": ["kungsgatan", "sveavägen", "konserthuset", "filmstaden"]},
+    {"name": "Liljeholmen", "weight": 65, "keywords": ["liljeholmstorget", "trekanten"]},
+    {"name": "Östermalmstorg", "weight": 65, "keywords": ["stureplan", "biblioteksgatan", "saluhallen", "östermalm"]},
+    {"name": "Medborgarplatsen", "weight": 62, "keywords": ["medis", "söderhallarna", "götgatan", "björns trädgård"]},
+    {"name": "Skanstull", "weight": 60, "keywords": ["ringvägen", "ringen", "eriksdal", "söder"]},
+    {"name": "Solna", "weight": 60, "keywords": ["mall of scandinavia", "mos", "strawberry arena", "friends"]},
+    {"name": "Alvik", "weight": 58, "keywords": ["traneberg", "bromma", "tvärbanan"]},
+    {"name": "Sundbyberg", "weight": 55, "keywords": ["sumpan", "marabouparken", "sturegatan"]},
+    {"name": "Tekniska högskolan", "weight": 55, "keywords": ["kth", "östra station", "roslagsbanan", "valhallavägen"]},
+    {"name": "Flemingsberg", "weight": 50, "keywords": ["södertörns högskola", "karolinska huddinge", "huddinge sjukhus"]},
+    {"name": "Älvsjö", "weight": 50, "keywords": ["stockholmsmässan", "mässan"]},
+    {"name": "Danderyds sjukhus", "weight": 48, "keywords": ["ds", "sjukhuset", "danderyd", "bussterminal"]},
+    {"name": "Globen", "weight": 45, "keywords": ["tele2 arena", "avicii arena", "slakthusområdet"]},
+    {"name": "Södertälje centrum", "weight": 45, "keywords": ["södertälje", "kringlan", "tom tits"]},
+    {"name": "Ropsten", "weight": 45, "keywords": ["värtahamnen", "lidingö", "hjorthagen", "värtan"]},
+    {"name": "Täby centrum", "weight": 40, "keywords": ["täby c", "täby", "tibble"]},
+    {"name": "Universitetet", "weight": 40, "keywords": ["stockholms universitet", "su", "frescati"]},
+    {"name": "Kista", "weight": 40, "keywords": ["kista galleria", "kistamässan", "silicon valley"]},
+    {"name": "Skärholmen", "weight": 38, "keywords": ["skhlm", "skärholmen c", "kungens kurva"]},
+    {"name": "Vällingby", "weight": 35, "keywords": ["vällingby c", "vällingby centrum"]},
+    {"name": "Jakobsberg", "weight": 35, "keywords": ["jakan", "barkarby"]},
+    {"name": "Märsta", "weight": 35, "keywords": ["arlanda", "sigtuna buss"]},
+    {"name": "Farsta strand", "weight": 30, "keywords": ["farsta"]},
+    {"name": "Nynäshamn", "weight": 20, "keywords": ["nynäs", "gotlandsfärjan", "färjeterminal"]},
 ]
 
 def normalize_swedish(text: str) -> str:
@@ -729,63 +729,76 @@ async def plan_trip(
     transport_modes: Optional[str] = Query(None, description="Comma-separated transport modes: BUS,METRO,TRAIN,TRAM,SHIP"),
 ):
     """Plan a trip using SL Journey Planner v2 with advanced options"""
+    arrive = time_type == "arrival"
+    params = {
+        "name_origin": global_stop_id(origin_id),
+        "name_destination": global_stop_id(dest_id),
+        "type_origin": "any",
+        "type_destination": "any",
+        "calc_number_of_trips": 3,  # SL's maximum
+        "format": "json",
+        # SL ignores date/time/time_type; it reads only these itd_* names
+        "itd_trip_date_time_dep_arr": "arr" if arrive else "dep",
+    }
+    if date or time:
+        params["itd_date"] = (date or datetime.now(ZoneInfo("Europe/Stockholm")).strftime("%Y-%m-%d")).replace("-", "")
+    if time:
+        params["itd_time"] = time.replace(":", "")
+
+    # SL has no working mode filter (it ignores transport_modes), so trips are filtered here
+    modes = {m.strip().upper() for m in transport_modes.split(",")} if transport_modes else None
+
     try:
-        params = {
-            "name_origin": global_stop_id(origin_id),
-            "name_destination": global_stop_id(dest_id),
-            "type_origin": "any",
-            "type_destination": "any",
-            "calc_number_of_trips": 3,
-            "format": "json",
-        }
-
-        # Add date/time if provided
-        if date:
-            params["date"] = date
-        if time:
-            params["time"] = time
-        if time_type in ["departure", "arrival"]:
-            params["time_type"] = time_type
-
-        # Add transport mode filter if provided
-        if transport_modes:
-            # Map to SL's format
-            mode_map = {
-                "BUS": "bus",
-                "METRO": "metro",
-                "TRAIN": "train",
-                "TRAM": "tram",
-                "SHIP": "ship",
-            }
-            modes = [mode_map.get(m.upper(), m.lower()) for m in transport_modes.split(",")]
-            params["transport_modes"] = ",".join(modes)
-
-        response = await _client.get(
-            f"{SL_JOURNEYPLANNER_V2_BASE}/trips", params=params
-        )
-            
-        logger.info(f"SL API response status: {response.status_code}")
-        logger.info(f"SL API params: {params}")
-
-        if response.status_code != 200:
-            logger.error(f"Journey planner error: {response.status_code}")
-            logger.error(f"Response: {response.text}")
-            raise HTTPException(status_code=502, detail="Journey planner error")
-
-        data = response.json()
-        journeys = data.get("journeys", [])
-        logger.info(f"SL API journeys count: {len(journeys)}")
-            
-        trips = [trip for trip in map(parse_journey, journeys) if trip]
-        for leg in (leg for trip in trips for leg in trip.legs):
-            if leg.transport_mode == "BUS" and leg.line in BLUE_BUSES:
-                leg.line_group = "Blåbuss"
-
-        return TripPlanResponse(trips=trips)
-
+        journeys = await fetch_journeys(params)
     except httpx.RequestError as exc:
         logger.error(f"HTTP request error: {exc}")
         raise HTTPException(status_code=502, detail="Failed to connect to SL API")
+
+    # SL returns at most 3 and its batches overlap, so ask from just past them (just before, when arriving by a time)
+    trips = unique_trips(journeys, modes)
+    for _ in range(2):
+        if len(journeys) < 3 or len(trips) >= 6:
+            break
+        try:
+            if arrive:
+                edge = min(to_stockholm(j["legs"][-1]["destination"]["arrivalTimePlanned"]) for j in journeys) - timedelta(minutes=1)
+            else:
+                edge = max(to_stockholm(j["legs"][0]["origin"]["departureTimePlanned"]) for j in journeys) + timedelta(minutes=1)
+            more = await fetch_journeys({**params, "itd_date": edge.strftime("%Y%m%d"), "itd_time": edge.strftime("%H%M")})
+        except (HTTPException, httpx.RequestError, KeyError, IndexError, ValueError) as exc:
+            logger.warning(f"Further trip request skipped: {exc!r}")  # what we have still stands
+            break
+        journeys = more + journeys if arrive else journeys + more
+        count, trips = len(trips), unique_trips(journeys, modes)
+        if len(trips) == count:
+            break
+    trips = trips[-6:] if arrive else trips[:6]
+    for leg in (leg for trip in trips for leg in trip.legs):
+        if leg.transport_mode == "BUS" and leg.line in BLUE_BUSES:
+            leg.line_group = "Blåbuss"
+
+    return TripPlanResponse(trips=trips)
+
+
+def unique_trips(journeys: list, modes: Optional[set] = None) -> List[Trip]:
+    """Parsed trips without repeats; with `modes`, only trips whose every ride (not walk) is one of them."""
+    trips, seen = [], set()
+    for trip in filter(None, map(parse_journey, journeys)):
+        if modes and any(l.line and l.transport_mode not in modes for l in trip.legs):
+            continue
+        key = (trip.departure_time, trip.arrival_time, tuple(l.line for l in trip.legs))
+        if key not in seen:
+            seen.add(key)
+            trips.append(trip)
+    return trips
+
+
+async def fetch_journeys(params: dict) -> list:
+    response = await _client.get(f"{SL_JOURNEYPLANNER_V2_BASE}/trips", params=params)
+    if response.status_code != 200:
+        logger.error(f"Journey planner error {response.status_code}: {response.text}")
+        raise HTTPException(status_code=502, detail="Journey planner error")
+    return response.json().get("journeys", [])
 
 
 def format_time(iso_str: str) -> str:
