@@ -2,15 +2,25 @@
     "regions": [
         "arn1"
     ],
-    "experimentalServices": {
+    "services": {
         "frontend": {
-            "entrypoint": "frontend",
-            "routePrefix": "/",
+            "root": "frontend/",
             "framework": "create-react-app"
         },
         "backend": {
-            "entrypoint": "backend",
-            "routePrefix": "/_/backend"
+            "root": "backend/",
+            "framework": "fastapi",
+            "entrypoint": "server:app",
+            "routes": [
+                {
+                    "src": "/_/backend/(.*)",
+                    "transforms": [{ "type": "request.path", "op": "set", "args": "/$1" }]
+                }
+            ]
         }
-    }
+    },
+    "rewrites": [
+        { "source": "/_/backend/(.*)", "destination": { "service": "backend" } },
+        { "source": "/(.*)", "destination": { "service": "frontend" } }
+    ]
 }
