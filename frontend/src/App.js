@@ -107,6 +107,8 @@ const Stop = ({ time, name, extra }) => (
     {extra}
   </div>
 );
+// SL gives a platform only where one is signposted: "Spår 2" at rail stations, "Läge H" at bus terminals
+const RAIL = new Set(["METRO", "TRAIN", "TRAM"]);
 const LegDetail = ({ leg }) => {
   const mid = (leg.stops || []).slice(1, -1);
   const info = leg.line
@@ -116,7 +118,7 @@ const LegDetail = ({ leg }) => {
     <div className={`leg leg-${leg.line ? toneOf(leg) : "walk"}`}>
       <div className="leg-rail">
         <Stop time={leg.departure_time} name={leg.origin}
-          extra={leg.line && leg.platform && <span className="text-xs text-muted-foreground">{t("läge")} {leg.platform}</span>} />
+          extra={leg.line && leg.platform && <span className="text-xs text-muted-foreground">{t(RAIL.has(leg.transport_mode) ? "spår" : "läge")} {leg.platform}</span>} />
         <div className="my-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <LegBadge leg={leg} />
           <span>{info.filter(Boolean).join(" · ")}</span>

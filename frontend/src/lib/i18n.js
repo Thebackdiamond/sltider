@@ -106,7 +106,7 @@ const EN = {
   "till": "to",
   "{0} byte": "{0} change", "{0} byten": "{0} changes",
   "Gång": "Walk",
-  "läge": "stand",
+  "spår": "track", "läge": "stand",
   "mot": "towards",
   "{0} stopp": "{0} stops",
   "1 stopp": "1 stop",

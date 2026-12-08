@@ -693,7 +693,8 @@ def parse_leg(leg: dict) -> TripLeg:
         path=path or None,
         stops=stops or None,
         direction=(transport.get("destination") or {}).get("name"),
-        platform=(origin_data.get("properties") or {}).get("platform"),
+        # platformName is the signposted "Läge H" / "Spår 2"; properties.platform is an internal 1-5 counter, not shown anywhere on site
+        platform=(origin_data.get("properties") or {}).get("platformName"),
         distance_m=leg.get("distance"),
     )
 
