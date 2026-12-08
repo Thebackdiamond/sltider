@@ -212,8 +212,8 @@ export const LineMap = ({ path, mode, tone }) => (
 );
 
 // The vehicles of a line and direction (each labelled with its time to the station) and the board's own stop. The whole
-// line is drawn, faded where the vehicle has already been. Rail follows the real track (`path`, `aheadPath`); without one
-// the line is a smooth curve through every stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
+// line is drawn, faded where the vehicle has already been. Rail follows the real track and buses their road (`path`,
+// `aheadPath`); without one the line is a smooth curve through every stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
 // `tone` are the clicked departure's, for when it has no vehicle on the map.
 // `fitAll`: open on every vehicle (a whole line) instead of the first one and the stop
 export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll }) => {
@@ -237,7 +237,8 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
     <MapContainer bounds={points} boundsOptions={{ padding: [48, 48], maxZoom: 13.5 }} zoomSnap={0.25} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>
       <BaseTiles />
       {fitAll && !cur
-        ? (ownPath ? [ownPath] : vehicles.map((v) => smooth(xy(v.route || [])))) // nothing picked: the whole line (rail track, or every bus's route)
+        // nothing picked: the whole line (rail track, else each road shape once, else a curve through each vehicle's stops)
+        ? (ownPath ? [ownPath] : [...new Set(vehicles.map((v) => v.path || smooth(xy(v.route || []))))])
             .filter((l) => l.length > 1).map((l, k) => <Polyline key={k} positions={l} className={`route-leg route-${tone}`} weight={5} />)
         : <>
             {whole.length > 1 && <Polyline positions={whole} className={`route-leg route-past route-${tone}`} weight={6} />}

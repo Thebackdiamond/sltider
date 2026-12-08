@@ -14,6 +14,7 @@ import io
 import zipfile
 import json
 import math
+from array import array
 from functools import lru_cache
 from pathlib import Path
 from pydantic import BaseModel, ConfigDict
@@ -1056,10 +1057,14 @@ def _at(path, pos):
 
 
 def rail_path(line, mode, stops, vehicle=None):
-    """The line's track from the vehicle (or the first stop ahead) to the last stop, or None.
+    """The rail line's track from the vehicle (or the first stop ahead) to the last stop, or None."""
+    return track_ahead(RAIL_LINES.get(line), stops, vehicle) if mode in RAIL_MODES else None
+
+
+def track_ahead(path, stops, vehicle=None):
+    """The piece of `path` from the vehicle (or the first stop ahead) to the last stop, or None.
     `stops` are the stops still ahead, in order, as [lat, lon]."""
-    path = RAIL_LINES.get(line)
-    if mode not in RAIL_MODES or not path or len(stops) < 2:
+    if not path or len(stops) < 2:
         return None
     spots = [_locate(path, p) for p in stops]
     if any(d > OFF_TRACK for d, _ in spots):
@@ -1079,6 +1084,17 @@ def rail_path(line, mode, stops, vehicle=None):
     lo, hi = sorted((a, b))
     piece = [_at(path, lo)] + path[int(lo) + 1 : int(hi) + 1 if hi > int(hi) else int(hi)] + [_at(path, hi)]
     return piece if a < b else piece[::-1]
+
+
+def trip_path(static, line, mode, trip, todo, here):
+    """(whole path, part still ahead) of a trip: the rail line's OSM track if the stops ahead (`todo`) fit it, else the
+    trip's own road shape from the static GTFS (when loaded), else (None, None)."""
+    ahead = rail_path(line, mode, todo, here) if line else None
+    if ahead:
+        # shortcut: the line's raw track, so it also runs past the end of a short-turning trip; clip it to the trip if that shows up
+        return RAIL_LINES[line], ahead
+    path = trip_shape(static, trip) if static and trip else None
+    return path, track_ahead(path, todo, here)
 
 
 def trip_route(realtime, places, trip, now):
@@ -1114,32 +1130,31 @@ async def vehicle_position(
     realtime = await cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime)
     poll = poll_interval(whens, time.time())
 
-    def answer(vehicle, route):
+    static = _trip_lines_cache["data"]  # road shapes only once loaded: the board never waits for the big timetable download
+
+    def answer(vehicle, route, trip):
         coords = lambda ps: [[p["lat"], p["lon"]] for p in ps]
         here = [vehicle["lat"], vehicle["lon"]] if vehicle else None
-        # rail: the part of the track still ahead of the vehicle, and (checked by that) the whole line's track
-        ahead = rail_path(line, mode, coords(p for p in route or [] if not p["passed"]), here) if line else None
-        # shortcut: the line's raw track, so it also runs past the end of a short-turning trip; clip it to the trip if that shows up
-        path = RAIL_LINES[line] if ahead else None
+        path, ahead = trip_path(static, line, mode, trip, coords(p for p in route or [] if not p["passed"]), here)
         # the stop point itself (the board's stop is centred on the whole station, which can be a metro hall away from the bus stop)
         stop = all_gids["place"].get(gids.get(ids[0]))
         return {"vehicle": vehicle, "route": route, "path": path, "ahead_path": ahead, "stop": stop, "poll": poll, "now": time.time(), "configured": True}
 
-    route = None  # the first matched trip's line, even when its vehicle is not reporting
+    route = first = None  # the first matched trip and its line, even when its vehicle is not reporting
     for ident, when in zip(ids, whens):
         trip = match_trip(realtime["stops"], gids.get(ident), when)
         if trip and route is None:
-            route = trip_route(realtime, all_gids["place"], trip, time.time())
+            first, route = trip, trip_route(realtime, all_gids["place"], trip, time.time())
         vehicle = realtime["positions"].get(trip) if trip else None
         # a vehicle that stopped reporting is not "live"
         if vehicle and time.time() - vehicle["timestamp"] <= 180:
-            return answer(vehicle, route)
-    return answer(None, route)
+            return answer(vehicle, route, first)
+    return answer(None, route, first)
 
 
 # ── Vehicles of a line ────────────────────────────────────────────
 # The realtime feeds name only the trip. Which line a trip belongs to is in SL's static GTFS (trips.txt -> routes.txt),
-# a separate keyed download (TRAFIKLAB_STATIC_KEY) of tens of MB, so it is fetched at most every 12 hours.
+# and so is the road it takes (shapes.txt). It is a separate keyed download (TRAFIKLAB_STATIC_KEY) of tens of MB, so it is fetched at most every 12 hours.
 
 STATIC_URL = "https://opendata.samtrafiken.se/gtfs/sl/sl.zip"
 STATIC_TTL = 12 * 3600
@@ -1154,12 +1169,55 @@ def is_bus_route(route_type: str) -> bool:
     return t == 3 or 700 <= t < 800
 
 
+SHAPE_STEP = 0.00013  # degrees, about 15 m: closer shape points are dropped (halves the ~3 million points, keeps every bend)
+
+
 def parse_trip_lines(data: bytes) -> dict:
-    """trip id -> (line number, is bus). A line number is shared only by a line and its replacement buses."""
+    """{"lines": trip id -> (line number, is bus), "shape": trip id -> shape id, "shapes": shape id -> array of lat, lon, ...}.
+    A line number is shared only by a line and its replacement buses."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         read = lambda name: csv.DictReader(io.TextIOWrapper(z.open(name), encoding="utf-8-sig"))
         routes = {r["route_id"]: (r["route_short_name"], is_bus_route(r.get("route_type"))) for r in read("routes.txt")}
-        return {t["trip_id"]: routes[t["route_id"]] for t in read("trips.txt") if t["route_id"] in routes}
+        lines, shape_of = {}, {}
+        for t in read("trips.txt"):
+            if t["route_id"] in routes:
+                lines[t["trip_id"]] = routes[t["route_id"]]
+                if t.get("shape_id"):
+                    shape_of[t["trip_id"]] = t["shape_id"]
+        shapes = {}
+        if "shapes.txt" in z.namelist():
+            rows = csv.reader(io.TextIOWrapper(z.open("shapes.txt"), encoding="utf-8-sig"))
+            head = next(rows)
+            i_id, i_lat, i_lon, i_seq = (head.index(c) for c in ("shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"))
+            # each shape is compacted as soon as the next begins: all 3 million raw points would need hundreds of MB.
+            # shortcut: assumes the file is grouped by shape (SL's is); a split shape keeps only its last run
+            cur, pts = None, []
+            for r in rows:
+                if r[i_id] != cur:
+                    if pts:
+                        shapes[cur] = _thin(pts)
+                    cur, pts = r[i_id], []
+                pts.append((int(r[i_seq]), float(r[i_lat]), float(r[i_lon])))
+            if pts:
+                shapes[cur] = _thin(pts)
+        return {"lines": lines, "shape": shape_of, "shapes": shapes}
+
+
+def _thin(points):
+    """(sequence, lat, lon) rows -> array of lat, lon, ... without points within SHAPE_STEP of the last kept (the end is kept)."""
+    points.sort()
+    out = array("f")  # float32: 0.4 m at these latitudes, half the memory
+    for k, (_, lat, lon) in enumerate(points):
+        if out and k < len(points) - 1 and abs(lat - out[-2]) < SHAPE_STEP and abs(lon - out[-1]) < 2 * SHAPE_STEP:
+            continue
+        out.extend((lat, lon))
+    return out
+
+
+def trip_shape(static, trip):
+    """The road a trip takes, as [[lat, lon], ...], or None."""
+    pts = static["shapes"].get(static["shape"].get(trip))
+    return [[round(pts[i], 5), round(pts[i + 1], 5)] for i in range(0, len(pts), 2)] if pts else None
 
 
 async def _load_trip_lines():
@@ -1177,28 +1235,34 @@ async def _load_trip_lines():
 
 
 @api_router.get("/lines/{line_id}/vehicles")
-async def line_vehicles(line_id: int):
-    """Every reporting vehicle of a line, each with its trip's stops (the track comes with /lines/{id})."""
+async def line_vehicles(line_id: int, have: List[str] = Query([], description="Shape ids the client already has")):
+    """Every reporting vehicle of a line, each with its trip's stops and road shape id. Rail on its OSM track has no shape
+    (the track comes with /lines/{id}). `shapes` holds each shape once, except those in `have`: they rarely change."""
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
     if not (os.environ.get("TRAFIKLAB_RT_KEY") and os.environ.get("TRAFIKLAB_STATIC_KEY")):
         return {"configured": False, "vehicles": []}
-    realtime, trip_lines, all_gids = await asyncio.gather(
+    realtime, static, all_gids = await asyncio.gather(
         cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime),
         cached(_trip_lines_cache, _trip_lines_lock, STATIC_TTL, _load_trip_lines),
         cached(_gids_cache, _gids_lock, 86400, _load_gids),
     )
     key = (line["line"], line["transport_mode"] == "BUS")
     now = time.time()
-    vehicles = []
+    track = RAIL_LINES.get(line["line"])
+    vehicles, shapes = [], {}
     for trip, v in realtime["positions"].items():
-        if trip_lines.get(trip) != key or now - v["timestamp"] > 180:  # not this line, or stopped reporting
+        if static["lines"].get(trip) != key or now - v["timestamp"] > 180:  # not this line, or stopped reporting
             continue
         route = trip_route(realtime, all_gids["place"], trip, now)
-        ahead = rail_path(line["line"], line["transport_mode"], [[p["lat"], p["lon"]] for p in route if not p["passed"]], [v["lat"], v["lon"]])
-        vehicles.append({**v, "id": trip, "route": route, "ahead_path": ahead})
-    return {"configured": True, "vehicles": vehicles, "now": now}
+        todo = [[p["lat"], p["lon"]] for p in route if not p["passed"]]
+        path, ahead = trip_path(static, line["line"], line["transport_mode"], trip, todo, [v["lat"], v["lon"]])
+        sid = static["shape"].get(trip) if path and path is not track else None
+        if sid and sid not in have:
+            shapes[sid] = path
+        vehicles.append({**v, "id": trip, "route": route, "ahead_path": ahead, "shape": sid})
+    return {"configured": True, "vehicles": vehicles, "shapes": shapes, "now": now}
 
 
 # ── App setup ────────────────────────────────────────────────────

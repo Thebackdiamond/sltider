@@ -324,6 +324,7 @@ def test_vehicle_sends_the_whole_track_and_the_part_ahead(monkeypatch):
         return gids if load is server._load_gids else realtime
 
     monkeypatch.setattr(server, "cached", fake_cached)
+    monkeypatch.setitem(server._trip_lines_cache, "data", None)  # timetable not loaded yet
     client = TestClient(server.app)
     params = {"at": datetime.fromtimestamp(due, timezone.utc).isoformat(), "stop_point_id": 7, "line": "99", "mode": "METRO"}
     r = client.get("/api/vehicle", params=params).json()
@@ -332,6 +333,14 @@ def test_vehicle_sends_the_whole_track_and_the_part_ahead(monkeypatch):
     assert r["ahead_path"][0][1] == pytest.approx(18.06, abs=1e-3) and r["ahead_path"][-1][1] == pytest.approx(18.15, abs=1e-3)
     bus = client.get("/api/vehicle", params={**params, "mode": "BUS"}).json()  # buses reuse line numbers: no track
     assert bus["path"] is None and bus["ahead_path"] is None
+
+    road = [[59.0, 18.0], [59.001, 18.1], [59.0, 18.2]]  # the trip's road shape, once the timetable is loaded
+    flat = server.array("f", [c for p in road for c in p])
+    monkeypatch.setitem(server._trip_lines_cache, "data", {"lines": {}, "shape": {"trip": "s"}, "shapes": {"s": flat}})
+    bus = client.get("/api/vehicle", params={**params, "mode": "BUS"}).json()
+    assert bus["path"] == road
+    assert bus["ahead_path"][0][1] == pytest.approx(18.06, abs=1e-3) and [59.001, 18.1] in bus["ahead_path"]
+    assert client.get("/api/vehicle", params=params).json()["path"] == track  # rail on its track keeps the track
 
 
 def test_nearby_flags_metro_and_rail_stops(monkeypatch):
@@ -485,8 +494,16 @@ def test_trip_lines_come_from_static_gtfs():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("routes.txt", "\ufeffroute_id,route_short_name,route_type\nm14,14,401\nb14,14,714\nb4,4,700\n")
-        z.writestr("trips.txt", "route_id,service_id,trip_id\nm14,1,t1\nb14,1,t2\nb4,1,t3\nx,1,t4\n")
-    assert server.parse_trip_lines(buf.getvalue()) == {"t1": ("14", False), "t2": ("14", True), "t3": ("4", True)}
+        z.writestr("trips.txt", "route_id,service_id,trip_id,shape_id\nm14,1,t1,\nb14,1,t2,s2\nb4,1,t3,s3\nx,1,t4,s3\n")
+        z.writestr("shapes.txt", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"
+                   "s2,59.0,18.0,1\ns2,59.00001,18.0,2\ns2,59.01,18.0,3\ns2,59.01001,18.0,4\n"  # 1 m steps are dropped, the end is kept
+                   "s3,59.2,18.2,2\ns3,59.1,18.1,1\n")  # sorted by sequence
+    static = server.parse_trip_lines(buf.getvalue())
+    assert static["lines"] == {"t1": ("14", False), "t2": ("14", True), "t3": ("4", True)}
+    assert static["shape"] == {"t2": "s2", "t3": "s3"}
+    assert server.trip_shape(static, "t2") == [[59.0, 18.0], [59.01, 18.0], [59.01001, 18.0]]
+    assert server.trip_shape(static, "t3") == [[59.1, 18.1], [59.2, 18.2]]
+    assert server.trip_shape(static, "t1") is None
 
 
 def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
@@ -498,10 +515,15 @@ def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
     monkeypatch.setattr(server, "get_cached_lines", lines)
     pos = lambda age: {"lat": 59.3, "lon": 18.0, "bearing": 0, "speed": 0, "timestamp": now - age}
     server._realtime_cache.update(timestamp=now, data={"stops": {}, "routes": {}, "positions": {"t1": pos(10), "t2": pos(10), "t5": pos(600)}})
-    server._trip_lines_cache.update(timestamp=now, data={"t1": ("14", False), "t2": ("14", True), "t5": ("14", True)})
+    lines = {"t1": ("14", False), "t2": ("14", True), "t5": ("14", True)}
+    road = server.array("f", [59.3, 18.0, 59.31, 18.0])
+    server._trip_lines_cache.update(timestamp=now, data={"lines": lines, "shape": {"t2": "s"}, "shapes": {"s": road}})
     server._gids_cache.update(timestamp=now, data={"place": {}})
-    answer = asyncio.run(server.line_vehicles(924))
+    answer = asyncio.run(server.line_vehicles(924, have=[]))
     assert [v["id"] for v in answer["vehicles"]] == ["t2"]  # the replacement bus, not the metro, nor the stale one
+    assert answer["vehicles"][0]["shape"] == "s" and len(answer["shapes"]["s"]) == 2  # its road
+    again = asyncio.run(server.line_vehicles(924, have=["s"]))
+    assert again["vehicles"][0]["shape"] == "s" and again["shapes"] == {}  # the client has it already
 
 
 def test_failed_static_download_is_not_retried_for_an_hour(monkeypatch):

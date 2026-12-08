@@ -550,14 +550,19 @@ const LinePanel = ({ line, onClose }) => {
     setLive(null);
     let stale = false;
     let gotInfo = false;
+    let shapes = {}; // road shapes so far: the server leaves out the ones named in `have`
     const loadInfo = () => axios.get(`${API}/lines/${line.id}`)
       .then((r) => { if (!stale) { gotInfo = true; setInfo(r.data); } })
       .catch(() => { if (!stale) setInfo(false); });
     const load = () => {
       if (document.hidden) return;
       if (!gotInfo) loadInfo();
-      axios.get(`${API}/lines/${line.id}/vehicles`)
-        .then((r) => { if (!stale) setLive(r.data); })
+      axios.get(`${API}/lines/${line.id}/vehicles?${new URLSearchParams(Object.keys(shapes).map((id) => ["have", id]))}`)
+        .then((r) => {
+          if (stale) return;
+          shapes = { ...shapes, ...r.data.shapes };
+          setLive({ ...r.data, shapes });
+        })
         .catch(() => { if (!stale) setLive((prev) => prev || false); }); // keep the last positions on a failed refresh
     };
     load();
@@ -565,7 +570,7 @@ const LinePanel = ({ line, onClose }) => {
     return () => { stale = true; clearInterval(timer); };
   }, [line.id]);
   const tone = toneOf(line);
-  const vehicles = (live?.vehicles || []).map((v) => ({ ...v, line: line.line, tone, path: info?.path, ahead: v.ahead_path }));
+  const vehicles = (live?.vehicles || []).map((v) => ({ ...v, line: line.line, tone, path: live.shapes?.[v.shape] || info?.path, ahead: v.ahead_path }));
   return (
     <section className="tech-card p-4 space-y-3" aria-label={t("Linje {0}", line.line)} data-testid="line-panel">
       <div className="flex items-center gap-3">
