@@ -83,6 +83,44 @@ const LegBadge = ({ leg }) => leg.line ? (
   </span>
 );
 
+// One leg as a timeline: stop and time first, the rest smaller and indented
+const stopTime = (iso) => iso ? new Date(iso).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : "";
+const Stop = ({ time, name, extra }) => (
+  <div className="relative flex items-baseline gap-3">
+    <span className="leg-dot top-[0.45rem]" aria-hidden="true" />
+    <span className="time-display w-11 shrink-0 font-semibold text-foreground">{time}</span>
+    <span className="font-medium text-foreground">{name}</span>
+    {extra}
+  </div>
+);
+const LegDetail = ({ leg }) => {
+  const mid = (leg.stops || []).slice(1, -1);
+  const info = leg.line
+    ? [leg.direction && `${t("mot")} ${leg.direction}`, leg.stops?.length > 1 && (leg.stops.length === 2 ? t("1 stopp") : t("{0} stopp", leg.stops.length - 1)), `${leg.duration_minutes} min`]
+    : [`${leg.duration_minutes} min`, leg.distance_m && `${leg.distance_m} m`];
+  return (
+    <div className={`leg leg-${leg.line ? toneOf(leg) : "walk"}`}>
+      <div className="leg-rail">
+        <Stop time={leg.departure_time} name={leg.origin}
+          extra={leg.line && leg.platform && <span className="text-xs text-muted-foreground">{t("läge")} {leg.platform}</span>} />
+        <div className="ml-14 my-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <LegBadge leg={leg} />
+          <span>{info.filter(Boolean).join(" · ")}</span>
+        </div>
+        {mid.length > 0 && (
+          <details className="ml-14 mb-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">{t("Visa mellanstopp")}</summary>
+            <ul className="mt-1 space-y-0.5">
+              {mid.map((st, i) => <li key={i}><span className="time-display inline-block w-11">{stopTime(st.time)}</span>{st.name}</li>)}
+            </ul>
+          </details>
+        )}
+      </div>
+      <Stop time={leg.arrival_time} name={leg.destination} />
+    </div>
+  );
+};
+
 // Live vehicle positions (Trafiklab realtime, via our backend). One request per entry of `requests`
 // ({ at: [times], stop_point_id: [...] } or { at, platform_id }); null skips an entry. Polls while mounted and visible.
 const useVehicles = (requests) => {
@@ -1355,41 +1393,8 @@ const Home = () => {
                       {selectedTrip === ti && (
                         <div className="mx-4 pb-4 pt-4 border-t border-border">
                           {/* Leg details */}
-                          <div className="space-y-3 text-sm mb-4">
-                            {trip.legs.map((leg, li) => {
-                              const mid = (leg.stops || []).slice(1, -1);
-                              return (
-                                <div key={li} className="flex items-start gap-3">
-                                  <LegBadge leg={leg} />
-                                  <div className="flex-1 min-w-0">
-                                    <div className="text-foreground">
-                                      <span className="time-display">{leg.departure_time}</span> {leg.origin}
-                                      {leg.line && leg.platform && <span className="text-muted-foreground"> · {t("läge")} {leg.platform}</span>}
-                                    </div>
-                                    <div className="text-xs text-muted-foreground my-1">
-                                      {leg.line
-                                        ? [leg.direction && `${t("mot")} ${leg.direction}`, (leg.stops?.length > 1) && t("{0} stopp", leg.stops.length - 1), `${leg.duration_minutes} min`].filter(Boolean).join(" · ")
-                                        : [`${leg.duration_minutes} min`, leg.distance_m && `${leg.distance_m} m`].filter(Boolean).join(" · ")}
-                                    </div>
-                                    {mid.length > 0 && (
-                                      <details className="text-xs text-muted-foreground mb-1">
-                                        <summary className="cursor-pointer">{t("Visa mellanstopp")}</summary>
-                                        <ul className="mt-1 space-y-0.5">
-                                          {mid.map((st, si) => (
-                                            <li key={si}>
-                                              <span className="time-display">{st.time ? new Date(st.time).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : ""}</span> {st.name}
-                                            </li>
-                                          ))}
-                                        </ul>
-                                      </details>
-                                    )}
-                                    <div className="text-foreground">
-                                      <span className="time-display">{leg.arrival_time}</span> {leg.destination}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
+                          <div className="text-sm mb-4">
+                            {trip.legs.map((leg, li) => <LegDetail key={li} leg={leg} />)}
                           </div>
                           {/* Map */}
                           <div className="h-64 rounded-lg overflow-hidden">

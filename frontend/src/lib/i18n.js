@@ -103,6 +103,7 @@ const EN = {
   "läge": "stand",
   "mot": "towards",
   "{0} stopp": "{0} stops",
+  "1 stopp": "1 stop",
   "Visa mellanstopp": "Show intermediate stops",
   "Hållplatser nära dig": "Stops near you",
   "Visningsläge": "View mode",

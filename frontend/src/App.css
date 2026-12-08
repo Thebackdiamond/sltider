@@ -295,3 +295,24 @@ main :is(h2, h3) {
 :root:not(.light) :is(.line-badge-spar, .line-badge-nockeby, .line-badge-liding, .line-badge-tvar, .line-badge-salt, .line-badge-roslag) { color: color-mix(in oklab, hsl(var(--tone)) 65%, white); }
 .vpin-spar, .vpin-nockeby, .vpin-liding, .vpin-tvar, .vpin-salt, .vpin-roslag { --pin: hsl(var(--tone)); }
 .route-spar, .route-nockeby, .route-liding, .route-tvar, .route-salt, .route-roslag { stroke: hsl(var(--tone)); }
+
+/* Trip details timeline: a coloured rail with a dot at each end of a leg */
+.leg { --leg: var(--walk); padding-left: 1.5rem; }
+.leg-rail { position: relative; padding-bottom: 1rem; }
+.leg-metro, .leg-metro-blue { --leg: var(--metro-fill); }
+.leg-metro-green { --leg: var(--metro-green-fill); }
+.leg-metro-red { --leg: var(--metro-red-fill); }
+.leg-bus { --leg: var(--bus-fill); }
+.leg-bus-blue { --leg: var(--bluebus-fill); }
+.leg-train { --leg: var(--train-fill); }
+.leg-tram { --leg: var(--tram-fill); }
+.leg-ship { --leg: var(--ship-fill); }
+.leg-spar { --leg: var(--tone-spar); }
+.leg-nockeby { --leg: var(--tone-nockeby); }
+.leg-liding { --leg: var(--tone-liding); }
+.leg-tvar { --leg: var(--tone-tvar); }
+.leg-salt { --leg: var(--tone-salt); }
+.leg-roslag { --leg: var(--tone-roslag); }
+.leg-rail::before { content: ""; position: absolute; left: -1.25rem; top: 0.7rem; bottom: -0.7rem; width: 2px; background: hsl(var(--leg)); border-radius: 1px; }
+.leg-walk .leg-rail::before { background: none; width: 0; border-left: 2px dotted hsl(var(--leg)); }
+.leg-dot { position: absolute; left: -1.5rem; width: 10px; height: 10px; border-radius: 9999px; background: hsl(var(--leg)); }

@@ -61,7 +61,7 @@ def test_hubs_outrank_small_stops():
 def test_trip_leg_carries_route_shape(monkeypatch):
     leg = {
         "origin": {"coord": [59.0, 18.0]}, "destination": {"coord": [59.1, 18.1]},
-        "transportation": {"product": {"name": "Tunnelbana"}},
+        "transportation": {"disassembledName": "10", "product": {"name": "Tunnelbana"}},
         "coords": [[59.0, 18.0], [59.05, 18.05], [59.1, 18.1]],
         "stopSequence": [{"name": "A", "coord": [59.0, 18.0]}, {"name": "B", "coord": [59.1, 18.1]}],
     }
