@@ -714,6 +714,11 @@ def parse_journey(journey: dict) -> Optional[Trip]:
     )
 
 
+def global_stop_id(stop_id: str) -> str:
+    """A short site id (9001) as the planner's global id (9091001000009001); the planner finds nothing for short ids."""
+    return f"9091001{stop_id.zfill(9)}" if stop_id.isdigit() and len(stop_id) <= 9 else stop_id
+
+
 @api_router.get("/trips", response_model=TripPlanResponse)
 async def plan_trip(
     origin_id: str = Query(..., description="Origin stop global ID"),
@@ -726,8 +731,8 @@ async def plan_trip(
     """Plan a trip using SL Journey Planner v2 with advanced options"""
     try:
         params = {
-            "name_origin": origin_id,
-            "name_destination": dest_id,
+            "name_origin": global_stop_id(origin_id),
+            "name_destination": global_stop_id(dest_id),
             "type_origin": "any",
             "type_destination": "any",
             "calc_number_of_trips": 3,

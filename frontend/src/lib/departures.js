@@ -15,6 +15,23 @@ export const dueAlerts = (alerts, stopId, departures, seen) =>
     return true;
   });
 
+// "YYYY-MM-DD" of the device's local day
+export const dayKey = (now) =>
+  [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+
+// Saved journeys whose daily reminder ("HH:MM" in `clock`) is due: weekdays, in the 10 minutes after it
+// (timers in a background tab can be late), once a day. `fired` maps a route key to the day it last fired.
+export const dueClocks = (routes, now, fired) => {
+  if (now.getDay() === 0 || now.getDay() === 6) return [];
+  const mins = now.getHours() * 60 + now.getMinutes();
+  return routes.filter((r) => {
+    if (!r.clock || fired[r.key] === dayKey(now)) return false;
+    const [h, m] = r.clock.split(":").map(Number);
+    const late = mins - (h * 60 + m);
+    return late >= 0 && late < 10;
+  });
+};
+
 // The stop to open first: the nearest one, unless a metro or rail station is not much further away.
 // `stops` is sorted by distance and carries `rail` and `distance` (metres), as /nearby returns it.
 export const closestStation = (stops, extra = 400) =>

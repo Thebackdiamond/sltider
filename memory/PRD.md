@@ -43,5 +43,6 @@ Build an app that can search buses in Stockholm's länstrafik better than the of
 - P1: ✅ Map view with Leaflet - DONE
 - P1: ✅ Departure notifications - DONE
 - P1: ✅ Nearby → Departures navigation - DONE
-- P2: Offline mode with service worker
-- P2: Commuter clock (daily route auto-alerts)
+- P2: ✅ Offline mode with service worker (app shell only; live data needs the network) - DONE
+- P2: ✅ Commuter clock (daily weekday reminder on a saved journey, while the app is open) - DONE
+- P2: ✅ Shareable links (?stop=, ?from=&to=) - DONE

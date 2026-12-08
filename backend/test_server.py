@@ -369,3 +369,10 @@ def test_trip_marks_blue_bus_legs(monkeypatch):
     monkeypatch.setattr(server, "_client", Client())
     got = asyncio.run(server.plan_trip("a", "b", None, None, "departure", None)).trips[0].legs
     assert [l.line_group for l in got] == ["Blåbuss", None]
+
+
+def test_short_site_id_is_planned_as_global_id():
+    assert server.global_stop_id("9001") == "9091001000009001"
+    assert server.global_stop_id("221") == "9091001000000221"
+    assert server.global_stop_id("9091001000009001") == "9091001000009001"
+    assert server.global_stop_id("Sveavägen 1") == "Sveavägen 1"

@@ -1,4 +1,4 @@
-import { closestStation, dueAlerts, isCancelled } from "./departures";
+import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled } from "./departures";
 
 const dep = { line: "13", destination: "Norsborg", scheduled: "2026-01-01T10:00:00", display_time: "3 min" };
 const alerts = [{ key: "9001-13-Norsborg" }];
@@ -21,4 +21,17 @@ test("a metro station a little further away beats the nearest bus stop", () => {
   expect(closestStation(stops).id).toBe("2");
   expect(closestStation([stops[0], stops[2]]).id).toBe("1"); // too far: stay with the nearest
   expect(closestStation([])).toBeUndefined();
+});
+
+test("a daily reminder fires on weekdays, once, in the 10 minutes after its time", () => {
+  const routes = [{ key: "a", clock: "07:30" }, { key: "b" }];
+  const mon = (h, m) => new Date(2026, 11, 7, h, m); // 7 Dec 2026 is a Monday
+  expect(dueClocks(routes, mon(7, 29), {})).toEqual([]);
+  expect(dueClocks(routes, mon(7, 30), {}).map((r) => r.key)).toEqual(["a"]);
+  expect(dueClocks(routes, mon(7, 39), {}).map((r) => r.key)).toEqual(["a"]);
+  expect(dueClocks(routes, mon(7, 40), {})).toEqual([]);
+  expect(dueClocks(routes, mon(7, 31), { a: dayKey(mon(7, 31)) })).toEqual([]); // already fired today
+  expect(dueClocks(routes, mon(7, 31), { a: "2026-12-04" }).length).toBe(1); // fired last Friday
+  expect(dueClocks(routes, new Date(2026, 11, 6, 7, 30), {})).toEqual([]); // Sunday
+  expect(dayKey(mon(7, 30))).toBe("2026-12-07");
 });

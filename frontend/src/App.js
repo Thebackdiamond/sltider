@@ -8,8 +8,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useDismiss } from "@/lib/useDismiss";
-import { closestStation, dueAlerts, isCancelled } from "@/lib/departures";
+import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled } from "@/lib/departures";
 import { t, LANG, switchLang } from "@/lib/i18n";
+import { stopParam, stopFromParam } from "@/lib/url";
 import {
   Search,
   Star,
@@ -219,21 +220,30 @@ const VehicleBox = ({ departure, siblings, stop }) => {
 
 // The trip map with the live vehicle of each leg
 const TripMapLive = ({ legs }) => {
-  const { vehicles } = useVehicles(legs.map((leg) => {
+  const requests = legs.map((leg) => {
     const all = (leg.stops || []).filter((s) => s.platform_id && s.time);
     const ended = all.length && new Date(all[all.length - 1].time) < Date.now(); // vehicle is past this leg
     const stops = all.slice(0, 8);
     return stops.length && !ended && leg.transport_mode !== "OTHER"
       ? { at: stops.map((s) => s.time), platform_id: stops.map((s) => s.platform_id) }
       : null;
-  }));
-  const live = vehicles.filter(Boolean).length;
+  });
+  const { vehicles, loaded, configured, failed } = useVehicles(requests);
+  const live = vehicles.filter((v, i) => v && legs[i]?.path).length; // the map draws a vehicle only on a leg with a path
+  const status = !requests.some(Boolean) ? null
+    : !loaded ? t("Letar efter fordonen...")
+    : !configured ? t("Livepositioner är inte aktiverade.")
+    : failed ? t("Kunde inte hämta fordonens positioner. Försöker igen.")
+    : live ? t("{0} fordon visas live på kartan", live)
+    : t("Inga fordon live just nu. De syns när de har startat.");
   return (
     <>
-      <MapBox label={t("Karta över resan")}>
-        <TripMap legs={legs.map((l) => ({ ...l, tone: toneOf(l) }))} vehicles={vehicles} />
-      </MapBox>
-      {live > 0 && <span className="sr-only" role="status">{t("{0} fordon visas live på kartan", live)}</span>}
+      <div className="h-64 rounded-lg overflow-hidden">
+        <MapBox label={t("Karta över resan")}>
+          <TripMap legs={legs.map((l) => ({ ...l, tone: toneOf(l) }))} vehicles={vehicles} />
+        </MapBox>
+      </div>
+      {status && <VehicleNote>{status}</VehicleNote>}
     </>
   );
 };
@@ -441,10 +451,22 @@ const useRoutes = () => {
   const keyOf = (from, to) => `${from.id}-${to.id}`;
   const addRoute = (from, to) => {
     const old = routes.find((r) => r.key === keyOf(from, to));
-    save([{ key: keyOf(from, to), from: slim(from), to: slim(to), fav: Boolean(old?.fav) }, ...routes.filter((r) => r !== old)]);
+    save([{ ...old, key: keyOf(from, to), from: slim(from), to: slim(to), fav: Boolean(old?.fav) }, ...routes.filter((r) => r !== old)]);
   };
-  const toggleRoute = (key) => save(routes.map((r) => (r.key === key ? { ...r, fav: !r.fav } : r)));
-  return { routes, addRoute, toggleRoute };
+  // unstarring also drops the daily reminder
+  const toggleRoute = (key) => save(routes.map((r) => (r.key === key ? { ...r, fav: !r.fav, clock: r.fav ? undefined : r.clock } : r)));
+  // "HH:MM", or "" for off. A time still ahead fires today; one already past waits for the next weekday.
+  const setClock = (key, clock) => {
+    try {
+      const fired = JSON.parse(localStorage.getItem("sl-clock-fired") || "{}");
+      const now = new Date();
+      const nowHHMM = now.toTimeString().slice(0, 5);
+      fired[key] = clock && clock < nowHHMM ? dayKey(now) : undefined;
+      saveLocal("sl-clock-fired", fired);
+    } catch { /* ignore */ }
+    save(routes.map((r) => (r.key === key ? { ...r, clock: clock || undefined } : r)));
+  };
+  return { routes, addRoute, toggleRoute, setClock };
 };
 
 const useRecentSearches = () => {
@@ -552,6 +574,47 @@ const useStopSearch = (query, recents) => {
   return { results, searching, error: active && !searching && state.error };
 };
 
+// A system notification when allowed, else a toast in the page
+const notify = (title, body, tag) => {
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    try { new Notification(title, { body, icon: "/favicon.svg", tag }); return; }
+    catch { /* some mobile browsers only allow notifications from a service worker */ }
+  }
+  toast.info(title, { description: body });
+};
+
+// Daily reminders for saved journeys: at the set time on weekdays, the next trip. Works while the app is open.
+const useCommuterClock = (routes) => {
+  useEffect(() => {
+    if (!routes.some((r) => r.clock)) return;
+    const check = () => {
+      let fired = {};
+      try { fired = JSON.parse(localStorage.getItem("sl-clock-fired") || "{}"); } catch { /* ignore */ }
+      const now = new Date();
+      const due = dueClocks(routes, now, fired);
+      if (!due.length) return;
+      due.forEach((r) => { fired[r.key] = dayKey(now); });
+      saveLocal("sl-clock-fired", fired); // before the request: another tab or the next tick must not fire it again
+      due.forEach(async (r) => {
+        const title = `${r.from.name} → ${r.to.name}`;
+        try {
+          const { data } = await axios.get(`${API}/trips`, { params: { origin_id: r.from.global_id || r.from.id, dest_id: r.to.global_id || r.to.id } });
+          const trip = data.trips?.[0];
+          const leg = trip?.legs.find((l) => l.line);
+          notify(title, !trip ? t("Inga resor hittades")
+            : leg ? t("Nästa resa {0}–{1}: linje {2} från {3}", trip.departure_time, trip.arrival_time, leg.line, leg.origin)
+            : t("Nästa resa {0}–{1}", trip.departure_time, trip.arrival_time), `clock-${r.key}`);
+        } catch {
+          notify(title, t("Kunde inte hämta nästa resa."), `clock-${r.key}`);
+        }
+      });
+    };
+    check();
+    const interval = setInterval(check, 30000);
+    return () => clearInterval(interval);
+  }, [routes]);
+};
+
 // Notification hook for departure alerts
 const useNotifications = () => {
   const [permission, setPermission] = useState(
@@ -602,12 +665,7 @@ const useNotifications = () => {
           dueAlerts(alerts, stopId, data.departures || [], seen.current).forEach((dep) => {
             const title = t("Linje {0} → {1}", dep.line, dep.destination);
             const body = t("Avgår {0} från {1}", dep.display_time === "Nu" ? t("Nu") : dep.display_time, alerts.find((a) => a.stopId === stopId).stopName);
-            try {
-              new Notification(title, { body, icon: "/favicon.svg", tag: `${stopId}-${dep.line}-${dep.scheduled}` });
-            } catch {
-              // some mobile browsers only allow notifications from a service worker
-              toast.info(title, { description: body });
-            }
+            notify(title, body, `${stopId}-${dep.line}-${dep.scheduled}`);
           });
         } catch (e) {
           console.error("Alert check failed:", e);
@@ -680,11 +738,21 @@ const Home = () => {
   const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents);
 
   const { favorites, addFavorite, removeFavorite, isFavorite } = useFavorites();
-  const { routes, addRoute, toggleRoute } = useRoutes();
+  const { routes, addRoute, toggleRoute, setClock } = useRoutes();
+  useCommuterClock(routes);
     const { permission: notifPerm, alerts, requestPermission, addAlert, removeAlert, hasAlert } = useNotifications();
 
-  // Restore the last station, else T-Centralen
+  // A shared link (?stop= or ?from=&to=) wins; else the last station, else T-Centralen
   useEffect(() => {
+    const url = new URLSearchParams(window.location.search);
+    const [from, to] = [stopFromParam(url.get("from")), stopFromParam(url.get("to"))];
+    if (from && to) {
+      fromPicked.current = true;
+      setTripFrom(from); setTripTo(to); setActiveTab("planner");
+      handlePlanTrip(from, to);
+    }
+    const shared = stopFromParam(url.get("stop"));
+    if (shared) { stopPicked.current = true; setSelectedStop(shared); return; }
     let stop = null;
     try { stop = JSON.parse(localStorage.getItem("sl-last-station")); } catch { /* ignore */ }
     if (stop) { setSelectedStop(stop); return; }
@@ -711,6 +779,13 @@ const Home = () => {
       { timeout: 8000, maximumAge: 60000 }
     );
   }, []);
+
+  // The address follows what is on screen, so a reload keeps it and it can be shared
+  useEffect(() => {
+    const q = activeTab === "planner" && tripFrom && tripTo ? `?from=${stopParam(tripFrom)}&to=${stopParam(tripTo)}`
+      : activeTab === "departures" && selectedStop ? `?stop=${stopParam(selectedStop)}` : "";
+    if (q !== window.location.search) window.history.replaceState(null, "", q || window.location.pathname);
+  }, [activeTab, selectedStop, tripFrom, tripTo]);
 
   // The planner starts at the station shown on the departures
   useEffect(() => { if (selectedStop && !fromPicked.current) setTripFrom(selectedStop); }, [selectedStop]);
@@ -1232,6 +1307,19 @@ const Home = () => {
                               onClick={() => { fromPicked.current = true; setTripFrom(r.from); setTripTo(r.to); handlePlanTrip(r.from, r.to); }}
                               className="min-h-11 flex-1 min-w-0 truncate rounded px-2 text-left text-sm text-foreground hover:bg-secondary"
                             >{label}</button>
+                            {r.fav && (
+                              <input
+                                type="time"
+                                value={r.clock || ""}
+                                onChange={(e) => {
+                                  setClock(r.key, e.target.value);
+                                  if (e.target.value && notifPerm !== "granted") requestPermission();
+                                }}
+                                aria-label={t("Daglig påminnelse för {0}, vardagar", label)}
+                                title={t("Daglig påminnelse, vardagar")}
+                                className={`min-h-11 w-[6.5rem] rounded bg-transparent px-1 text-sm hover:bg-secondary ${r.clock ? "text-highlight" : "text-muted-foreground"}`}
+                              />
+                            )}
                             <button
                               onClick={() => toggleRoute(r.key)}
                               aria-pressed={r.fav}
@@ -1397,9 +1485,7 @@ const Home = () => {
                             {trip.legs.map((leg, li) => <LegDetail key={li} leg={leg} />)}
                           </div>
                           {/* Map */}
-                          <div className="h-64 rounded-lg overflow-hidden">
-                            <TripMapLive legs={trip.legs} />
-                          </div>
+                          <TripMapLive legs={trip.legs} />
                         </div>
                       )}
                     </div>
