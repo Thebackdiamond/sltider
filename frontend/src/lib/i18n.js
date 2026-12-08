@@ -71,6 +71,7 @@ const EN = {
   "Ta bort {0} från favoriter": "Remove {0} from favorites",
   "Lägg till {0} i favoriter": "Add {0} to favorites",
   "Senaste sökningar": "Recent searches",
+  "Senast sökt": "Recently searched",
   "Rensa senaste sökningar": "Clear recent searches",
   "Rensa": "Clear",
   "Avgångar": "Departures", "Reseplanerare": "Trip planner", "Nära mig": "Near me",

@@ -727,6 +727,19 @@ const Home = () => {
   const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents);
 
   const { favorites, addFavorite, removeFavorite, isFavorite } = useFavorites();
+  // Recent searches fill the favorites list up to 4 stops
+  const quickStops = [...favorites, ...recents.filter((r) => !isFavorite(r.id)).slice(0, Math.max(0, 4 - favorites.length))];
+  const starButton = (stop, extra = "") => (
+    <button
+      type="button"
+      onClick={() => (isFavorite(stop.id) ? removeFavorite(stop.id) : addFavorite(stop))}
+      className={`favorite-btn icon-btn ${extra} ${isFavorite(stop.id) ? "active" : "text-muted-foreground"}`}
+      aria-label={t(isFavorite(stop.id) ? "Ta bort {0} från favoriter" : "Lägg till {0} i favoriter", stop.name)}
+      data-testid="favorite-toggle-button"
+    >
+      <Star className="w-4 h-4" fill={isFavorite(stop.id) ? "currentColor" : "none"} />
+    </button>
+  );
   const { routes, addRoute, toggleRoute, setClock } = useRoutes();
   useCommuterClock(routes);
     const { permission: notifPerm, alerts, requestPermission, addAlert, removeAlert, hasAlert } = useNotifications();
@@ -823,11 +836,12 @@ const Home = () => {
   const updatedTime = updatedAt && new Date(updatedAt).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
 
   // Handle stop selection - always go to departures
-  const handleSelectStop = (stop) => {
+  // remember=false: picks from the favourites strip leave the recent order (and so the strip) unchanged
+  const handleSelectStop = (stop, remember = true) => {
     stopPicked.current = true;
     setSelectedStop(stop);
     saveLocal("sl-last-station", stop);
-    addRecent(stop);
+    if (remember) addRecent(stop);
     setSearchQuery("");
     setSearchOpen(false);
     setModeFilter("ALL");
@@ -1059,15 +1073,7 @@ const Home = () => {
                         <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
                       </button>
                       <ShowOnMap stop={stop} open={resultMapId === stop.id} onToggle={() => setResultMapId(resultMapId === stop.id ? null : stop.id)} />
-                      <button
-                        type="button"
-                        onClick={() => (isFavorite(stop.id) ? removeFavorite(stop.id) : addFavorite(stop))}
-                        className={`favorite-btn icon-btn ${isFavorite(stop.id) ? "active" : "text-muted-foreground"}`}
-                        aria-label={t(isFavorite(stop.id) ? "Ta bort {0} från favoriter" : "Lägg till {0} i favoriter", stop.name)}
-                        data-testid="favorite-toggle-button"
-                      >
-                        <Star className="w-4 h-4" fill={isFavorite(stop.id) ? "currentColor" : "none"} />
-                      </button>
+                      {starButton(stop)}
                      </div>
                      {resultMapId === stop.id && <StopMapBox stop={stop} />}
                     </li>
@@ -1091,17 +1097,18 @@ const Home = () => {
                   </div>
                   <ul aria-labelledby="recents-label">
                     {recents.map((stop) => (
-                      <li key={`recent-${stop.id}`}>
+                      <li key={`recent-${stop.id}`} className="flex items-center">
                         <button
                           type="button"
                           data-result
                           onClick={() => handleSelectStop(stop)}
-                          className="w-full min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
+                          className="flex-1 min-w-0 min-h-11 flex items-center gap-3 p-3 text-left rounded hover:bg-secondary focus:bg-secondary"
                           data-testid="recent-search-item"
                         >
                           <History className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
                           <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
                         </button>
+                        {starButton(stop)}
                       </li>
                     ))}
                   </ul>
@@ -1129,19 +1136,19 @@ const Home = () => {
           <TabsContent value="departures" className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-6">
               {/* Favorites: a scrolling strip on phones so departures stay near the top */}
-              <div className={`min-w-0 lg:bg-card lg:border lg:border-border lg:rounded-xl lg:shadow-sm lg:p-6 ${favorites.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
+              <div className={`min-w-0 lg:bg-card lg:border lg:border-border lg:rounded-xl lg:shadow-sm lg:p-6 ${quickStops.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
                 <h2 className="sr-only lg:not-sr-only font-display text-lg font-bold text-foreground lg:mb-4 lg:flex items-center gap-2">
                   <Star className="hidden lg:block w-5 h-5 text-highlight" aria-hidden="true" />
                   {t("Favoriter")}
                 </h2>
-                {favorites.length === 0 ? (
+                {quickStops.length === 0 ? (
                   <p className="text-muted-foreground text-sm">{t("Inga favoriter ännu. Sök och spara hållplatser.")}</p>
                 ) : (
                   <div className="flex gap-2 overflow-x-auto p-1 lg:flex-col lg:overflow-visible lg:p-0">
-                    {favorites.map((fav) => (
+                    {quickStops.map((fav) => (
                       <button
                         key={fav.id}
-                        onClick={() => handleSelectStop(fav)}
+                        onClick={() => handleSelectStop(fav, false)}
                         aria-current={selectedStop?.id === fav.id ? "true" : undefined}
                         className={`flex-shrink-0 max-w-[90%] lg:max-w-none lg:w-full text-left min-h-11 px-[min(0.75rem,3vw)] py-2 rounded border transition-colors flex items-center gap-2 ${
                           selectedStop?.id === fav.id
@@ -1149,7 +1156,9 @@ const Home = () => {
                             : "bg-secondary border-border hover:border-foreground/20"
                         }`}
                       >
-                        <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                        {isFavorite(fav.id)
+                          ? <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                          : <History className="w-4 h-4 text-muted-foreground flex-shrink-0" role="img" aria-label={t("Senast sökt")} />}
                         <StopName name={fav.name} locality={fav.locality} className="text-foreground text-sm" />
                       </button>
                     ))}
@@ -1176,14 +1185,7 @@ const Home = () => {
                         <button onClick={refreshBoard} className="icon-btn hover:bg-secondary" title={t("Uppdatera")} aria-label={t("Uppdatera avgångar")}>
                           <RefreshCw className={`w-4 h-4 text-muted-foreground ${isRefreshing ? "animate-spin" : ""}`} />
                         </button>
-                        <button
-                          onClick={() => isFavorite(selectedStop.id) ? removeFavorite(selectedStop.id) : addFavorite(selectedStop)}
-                          className={`favorite-btn icon-btn hover:bg-secondary ${isFavorite(selectedStop.id) ? "active" : "text-muted-foreground"}`}
-                          aria-label={t(isFavorite(selectedStop.id) ? "Ta bort {0} från favoriter" : "Lägg till {0} i favoriter", selectedStop.name)}
-                          data-testid="favorite-toggle-button"
-                        >
-                          <Star className="w-4 h-4" fill={isFavorite(selectedStop.id) ? "currentColor" : "none"} />
-                        </button>
+                        {starButton(selectedStop, "hover:bg-secondary")}
                       </div>
                     )}
                   </div>
