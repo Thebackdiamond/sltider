@@ -58,7 +58,7 @@ async def lifespan(app: FastAPI):
             pass
 
 # Create the main app without a prefix
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, root_path="/_/backend")  # Vercel passes the public path on: /_/backend is stripped when present
 
 # Trafiklab API base URLs (no key required)
 SL_TRANSPORT_BASE = "https://transport.integration.sl.se/v1"

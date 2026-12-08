@@ -10,17 +10,21 @@
         "backend": {
             "root": "backend/",
             "framework": "fastapi",
-            "entrypoint": "server:app",
-            "routes": [
-                {
-                    "src": "/_/backend/(.*)",
-                    "transforms": [{ "type": "request.path", "op": "set", "args": "/$1" }]
-                }
-            ]
+            "entrypoint": "server:app"
         }
     },
     "rewrites": [
-        { "source": "/_/backend/(.*)", "destination": { "service": "backend" } },
-        { "source": "/(.*)", "destination": { "service": "frontend" } }
+        {
+            "source": "/_/backend/(.*)",
+            "destination": {
+                "service": "backend"
+            }
+        },
+        {
+            "source": "/(.*)",
+            "destination": {
+                "service": "frontend"
+            }
+        }
     ]
 }
