@@ -103,7 +103,7 @@ const LegDetail = ({ leg }) => {
       <div className="leg-rail">
         <Stop time={leg.departure_time} name={leg.origin}
           extra={leg.line && leg.platform && <span className="text-xs text-muted-foreground">{t("läge")} {leg.platform}</span>} />
-        <div className="ml-14 my-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <div className="my-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <LegBadge leg={leg} />
           <span>{info.filter(Boolean).join(" · ")}</span>
         </div>
@@ -727,7 +727,7 @@ const Home = () => {
         const deps = data.departures || [];
         setBoard({ stopId, departures: deps, error: false, updatedAt: Date.now() });
         // an empty response only carries a placeholder name
-        if (deps.length) setSelectedStop((prev) => (prev ? { ...prev, name: data.site_name } : prev));
+        if (deps.length) setSelectedStop((prev) => (prev && prev.name !== data.site_name ? { ...prev, name: data.site_name } : prev)); // same object if unchanged: a new one resets the planner
       } catch (e) {
         console.error("Failed to fetch departures:", e);
         if (!mounted) return;
