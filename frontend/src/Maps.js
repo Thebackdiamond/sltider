@@ -236,8 +236,13 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
   return (
     <MapContainer bounds={points} boundsOptions={{ padding: [48, 48], maxZoom: 13.5 }} zoomSnap={0.25} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>
       <BaseTiles />
-      {whole.length > 1 && <Polyline positions={whole} className={`route-leg route-past route-${tone}`} weight={6} />}
-      {ahead.length > 1 && <Polyline positions={ahead} className={`route-leg route-${tone}`} weight={6} />}
+      {fitAll && !cur
+        ? (ownPath ? [ownPath] : vehicles.map((v) => smooth(xy(v.route || [])))) // nothing picked: the whole line (rail track, or every bus's route)
+            .filter((l) => l.length > 1).map((l, k) => <Polyline key={k} positions={l} className={`route-leg route-${tone}`} weight={5} />)
+        : <>
+            {whole.length > 1 && <Polyline positions={whole} className={`route-leg route-past route-${tone}`} weight={6} />}
+            {ahead.length > 1 && <Polyline positions={ahead} className={`route-leg route-${tone}`} weight={6} />}
+          </>}
       {(route || []).map((p, k) => (
         <CircleMarker key={k} center={[p.lat, p.lon]} radius={2.5} className={`stop-dot stop-dot-mini${p.passed ? " stop-dot-past" : ""}`}>
           <Tooltip direction="top" className="map-label">{p.name}</Tooltip>
@@ -248,7 +253,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
           <Tooltip permanent direction="bottom" offset={[0, 8]} className="map-label">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} onSelect={() => setSelId(v.id)} />)}
+      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} onSelect={() => setSelId(selId === v.id ? null : v.id)} />)}
     </MapContainer>
   );
 };

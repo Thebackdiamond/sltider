@@ -517,3 +517,15 @@ def test_failed_static_download_is_not_retried_for_an_hour(monkeypatch):
         with pytest.raises(Exception):
             asyncio.run(server._load_trip_lines())
     assert len(calls) == 1
+
+
+def test_line_info_survives_a_failed_disruptions_fetch(monkeypatch):
+    async def lines():
+        return [{"id": 3, "line": "3", "transport_mode": "BUS"}]
+    class Busy:
+        async def get(self, *a, **k):
+            return httpx.Response(429)
+    monkeypatch.setattr(server, "get_cached_lines", lines)
+    monkeypatch.setattr(server, "_client", Busy())
+    answer = asyncio.run(server.line_info(3))
+    assert answer["deviations"] is None and answer["line"] == "3"

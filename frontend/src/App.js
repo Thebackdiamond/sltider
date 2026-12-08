@@ -542,23 +542,24 @@ const MapBox = ({ label, children }) => (
 // A line picked in the search: its current disruptions and, for rail, its track
 const LINE_QUERY = /^\d{1,3}[a-z]?$/i; // what a line number looks like: 4, 14, 42X
 const LinePanel = ({ line, onClose }) => {
-  const [info, setInfo] = useState(null); // null while loading, false on error
+  const [info, setInfo] = useState(null); // line, disruptions and track; null while loading, false on error
+  const [live, setLive] = useState(null); // live vehicles; null while loading, false on error
+  // vehicles every 15 s while the page is visible; the line info again on each tick until it has loaded once
   useEffect(() => {
     setInfo(null);
-    const abort = new AbortController();
-    axios.get(`${API}/lines/${line.id}`, { signal: abort.signal })
-      .then((r) => setInfo(r.data))
-      .catch(() => { if (!abort.signal.aborted) setInfo(false); });
-    return () => abort.abort();
-  }, [line.id]);
-  // live vehicles, every 15 s while the page is visible
-  const [live, setLive] = useState(null); // null while loading, false on error
-  useEffect(() => {
     setLive(null);
     let stale = false;
-    const load = () => !document.hidden && axios.get(`${API}/lines/${line.id}/vehicles`)
-      .then((r) => { if (!stale) setLive(r.data); })
-      .catch(() => { if (!stale) setLive((prev) => prev || false); }); // keep the last positions on a failed refresh
+    let gotInfo = false;
+    const loadInfo = () => axios.get(`${API}/lines/${line.id}`)
+      .then((r) => { if (!stale) { gotInfo = true; setInfo(r.data); } })
+      .catch(() => { if (!stale) setInfo(false); });
+    const load = () => {
+      if (document.hidden) return;
+      if (!gotInfo) loadInfo();
+      axios.get(`${API}/lines/${line.id}/vehicles`)
+        .then((r) => { if (!stale) setLive(r.data); })
+        .catch(() => { if (!stale) setLive((prev) => prev || false); }); // keep the last positions on a failed refresh
+    };
     load();
     const timer = setInterval(load, 15000);
     return () => { stale = true; clearInterval(timer); };
@@ -576,7 +577,8 @@ const LinePanel = ({ line, onClose }) => {
       </div>
       {info === null && <p className="text-sm text-muted-foreground" role="status">{t("Laddar...")}</p>}
       {info === false && <p className="text-sm text-danger" role="alert">{t("Kunde inte hämta linjen just nu.")}</p>}
-      {info && (info.deviations.length ? (
+      {info && !info.deviations && <p className="text-sm text-muted-foreground">{t("Kunde inte hämta störningar just nu.")}</p>}
+      {info?.deviations && (info.deviations.length ? (
         <ul>
           {info.deviations.map((d, i) => (
             <li key={i} className="text-sm">

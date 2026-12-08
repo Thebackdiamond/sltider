@@ -867,15 +867,19 @@ async def line_info(line_id: int):
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
-    response = await _client.get(f"{SL_DEVIATIONS_BASE}/messages", params={"line": line_id, "transport_authority": 1})
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="Failed to fetch disruptions")
-    deviations = []
-    for m in response.json():
-        variants = m.get("message_variants") or []
-        v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
-        if v:
-            deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
+    try:
+        response = await _client.get(f"{SL_DEVIATIONS_BASE}/messages", params={"line": line_id, "transport_authority": 1})
+        messages = response.json() if response.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        messages = None
+    deviations = None  # unavailable: the card still shows the line and its map
+    if messages is not None:
+        deviations = []
+        for m in messages:
+            variants = m.get("message_variants") or []
+            v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
+            if v:
+                deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
     path = RAIL_LINES.get(line["line"]) if line["transport_mode"] in RAIL_MODES else None
     return {**line, "deviations": deviations, "path": path}
 

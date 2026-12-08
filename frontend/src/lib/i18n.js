@@ -73,6 +73,7 @@ const EN = {
   "Laddar...": "Loading...",
   "Kunde inte hämta linjen just nu.": "Couldn't load the line right now.",
   "Inga störningar just nu": "No disruptions right now",
+  "Kunde inte hämta störningar just nu.": "Couldn't load disruptions right now.",
   "Karta över linje {0}": "Map of line {0}",
   "Letar efter fordon...": "Looking for vehicles...",
   "{0} fordon i trafik. Tryck på ett för att se dess hållplatser. Uppdateras var 15:e sekund.": "{0} vehicles running. Tap one to see its stops. Updates every 15 seconds.",
