@@ -29,8 +29,6 @@ const EN = {
   "Bevaka avgång för linje {0} mot {1}": "Watch departure for line {0} towards {1}",
   "Inställd": "Cancelled",
   "Nu": "Now",
-  "Visa fordonet på karta": "Show vehicle on map",
-  "Visa fordonet för linje {0} mot {1} på karta": "Show the vehicle of line {0} towards {1} on the map",
   "Sökningen misslyckades. Kontrollera anslutningen och försök igen.": "Search failed. Check your connection and try again.",
   "{0} hållplats hittades": "{0} stop found",
   "{0} hållplatser hittades": "{0} stops found",

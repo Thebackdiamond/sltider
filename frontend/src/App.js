@@ -27,7 +27,6 @@ import {
   AlertTriangle,
   History,
   LocateFixed,
-  Radio,
   X,
   Footprints,
   Bell,
@@ -260,8 +259,13 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
       className={`departure-row flex flex-wrap items-center gap-2 sm:gap-4 p-[min(0.75rem,3vw)] sm:p-4 border-b border-border ${canShow ? "cursor-pointer" : ""}`}
       data-testid="departure-board-row"
       // the whole card opens the map; the buttons keep their own job, and the map keeps its clicks.
-      // Keyboard and screen readers use the radio button.
       onClick={(e) => { if (canShow && !e.target.closest("button, [data-vehicle-map]")) setShowVehicle((v) => !v); }}
+      {...(canShow && {
+        role: "button",
+        tabIndex: 0,
+        "aria-expanded": showVehicle,
+        onKeyDown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setShowVehicle((v) => !v); } },
+      })}
     >
       <LineBadge line={departure.line} mode={departure.transport_mode} tone={toneOf(departure)} />
       <div className="flex-1 min-w-[6rem]">
@@ -275,17 +279,6 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
         )}
       </div>
       <div className="ml-auto flex items-center gap-1 sm:gap-3">
-        {canShow && (
-          <button
-            onClick={() => setShowVehicle((v) => !v)}
-            className={`icon-btn ${showVehicle ? "text-highlight" : "text-muted-foreground hover:text-foreground"}`}
-            title={t("Visa fordonet på karta")}
-            aria-label={t("Visa fordonet för linje {0} mot {1} på karta", departure.line, departure.destination)}
-            aria-expanded={showVehicle}
-          >
-            <Radio className="w-4 h-4" />
-          </button>
-        )}
         {onToggleAlert && !cancelled && (
           <button
             onClick={() => onToggleAlert(departure)}
@@ -298,7 +291,7 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
             {isAlerted ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
           </button>
         )}
-        <span className={`time-display text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
+        <span className={`time-display min-w-[6ch] text-right text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
           {shownTime(departure)}
         </span>
       </div>
