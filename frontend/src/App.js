@@ -98,14 +98,36 @@ const LegBadge = ({ leg }) => leg.line ? (
 
 // One leg as a timeline: stop and time first, the rest smaller and indented
 const stopTime = (iso) => iso ? new Date(iso).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : "";
-const Stop = ({ time, name, extra }) => (
+// the timetable time, struck through, when the live time differs from it
+const Planned = ({ time }) => time ? <s className="time-display text-xs text-muted-foreground"><span className="sr-only">{t("ordinarie tid")} </span>{time}</s> : null;
+// SL's own notices on a trip: delays, line notices, lifts out of order. They are in Swedish only.
+const Notices = ({ items, className = "" }) => items?.length ? (
+  <ul className={`space-y-1 text-xs text-highlight ${className}`} lang="sv">
+    {items.map((n, i) => <li key={i} className="flex gap-1.5"><AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden="true" />{n}</li>)}
+  </ul>
+) : null;
+const Stop = ({ time, planned, name, extra }) => (
   <div className="relative flex items-baseline gap-3">
     <span className="leg-dot top-[0.45rem]" aria-hidden="true" />
     <span className="time-display w-11 shrink-0 font-semibold text-foreground">{time}</span>
+    <Planned time={planned} />
     <span lang="sv" className="font-medium text-foreground">{name}</span>
     {extra}
   </div>
 );
+// One line on a closed trip: cancelled, else SL's first notice and how many more there are
+const TripNotice = ({ trip }) => {
+  const notes = [...new Set(trip.legs.flatMap((l) => l.deviations || []))]; // a change station's notice is on both its legs
+  if (trip.legs.some((l) => l.cancelled)) return <span className="block mt-2 text-xs font-bold text-danger">{t("Inställd")}</span>;
+  if (!notes.length) return null;
+  return (
+    <span className="mt-2 flex gap-1.5 text-xs text-highlight">
+      <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden="true" />
+      <span lang="sv" className="line-clamp-1">{notes[0]}</span>
+      {notes.length > 1 && <span className="shrink-0">+{notes.length - 1}</span>}
+    </span>
+  );
+};
 // SL gives a platform only where one is signposted: "Spår 2" at rail stations, "Läge H" at bus terminals
 const RAIL = new Set(["METRO", "TRAIN", "TRAM"]);
 const LegDetail = ({ leg }) => {
@@ -116,12 +138,14 @@ const LegDetail = ({ leg }) => {
   return (
     <div className={`leg leg-${leg.line ? toneOf(leg) : "walk"}`}>
       <div className="leg-rail">
-        <Stop time={leg.departure_time} name={leg.origin}
+        <Stop time={leg.departure_time} planned={leg.planned_departure} name={leg.origin}
           extra={leg.line && leg.platform && <span className="text-xs text-muted-foreground">{t(RAIL.has(leg.transport_mode) ? "spår" : "läge")} {leg.platform}</span>} />
         <div className="my-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <LegBadge leg={leg} />
           <span>{info.filter(Boolean).join(" · ")}</span>
         </div>
+        {leg.cancelled && <p className="ml-14 mb-2 text-xs font-bold text-danger">{t("Inställd")}</p>}
+        <Notices items={leg.deviations} className="ml-14 mb-2" />
         {mid.length > 0 && (
           <details className="ml-14 mb-2 text-xs text-muted-foreground">
             <summary className="cursor-pointer">{t("Visa mellanstopp")}</summary>
@@ -131,7 +155,7 @@ const LegDetail = ({ leg }) => {
           </details>
         )}
       </div>
-      <Stop time={leg.arrival_time} name={leg.destination} />
+      <Stop time={leg.arrival_time} planned={leg.planned_arrival} name={leg.destination} />
     </div>
   );
 };
@@ -1646,8 +1670,10 @@ const Home = () => {
                         <span className="flex flex-wrap items-center justify-between gap-2 mb-3">
                           <span className="flex flex-wrap items-center gap-3">
                             <span className="time-display text-xl text-foreground">{trip.departure_time}</span>
+                            <Planned time={trip.legs[0].planned_departure} />
                             <ArrowRight className="w-4 h-4 text-muted-foreground" aria-label={t("till")} />
                             <span className="time-display text-xl text-foreground">{trip.arrival_time}</span>
+                            <Planned time={trip.legs[trip.legs.length - 1].planned_arrival} />
                           </span>
                           <span className="flex items-center gap-2 text-xs text-foreground/80">
                             {trip.interchanges > 0 && <span>{t(trip.interchanges === 1 ? "{0} byte" : "{0} byten", trip.interchanges)}</span>}
@@ -1663,6 +1689,7 @@ const Home = () => {
                             </span>
                           ))}
                         </span>
+                        <TripNotice trip={trip} />
                       </button>
                       {/* Expanded details for selected trip */}
                       {selectedTrip === ti && (

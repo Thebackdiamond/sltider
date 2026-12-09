@@ -211,23 +211,7 @@ main :is(h2, h3) {
 }
 .leaflet-control-attribution a { color: hsl(var(--muted-foreground)) !important; }
 
-.vehicle-pin {
-    width: 30px;
-    height: 30px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    background: hsl(var(--highlight));
-    color: hsl(var(--background));
-    border: 3px solid hsl(var(--background));
-    box-shadow: 0 0 0 2px hsl(var(--highlight)), 0 2px 8px rgb(0 0 0 / 0.5);
-    font-size: 14px;
-    line-height: 1;
-}
-.vehicle-pin span { display: block; }
-
-/* Departure map vehicle: pin in the line's colour, number inside, arrow orbiting it towards the heading */
+/* Live vehicle on every map: pin in the line's colour, number inside, arrow orbiting it towards the heading */
 .vpin {
     --pin: hsl(var(--bus-fill));
     position: relative;

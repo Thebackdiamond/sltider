@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { smooth } from "@/lib/smooth";
 import { drift } from "@/lib/drift";
-import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle } from "react-leaflet";
+import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle, useMap } from "react-leaflet";
 import L from "leaflet";
 
 const STOCKHOLM = [59.3293, 18.0686];
@@ -41,24 +41,13 @@ const heading = (v) => {
   return 0;
 };
 
-// A live vehicle. With a line (the departure map): a pin in the colour of the line, its number inside and an arrow
-// orbiting it. Without one (the trip map): the plain yellow arrow.
-const vehicleIcon = (v, selected, small) => {
-  const { bearing, line, tone } = v;
-  return line
-    ? new L.DivIcon({
-        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}${small ? " vpin-small" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(line).replace(/[^\w]/g, "")}</div>`,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17],
-        className: "",
-      })
-    : new L.DivIcon({
-        html: `<div class="vehicle-pin"><span style="transform:rotate(${bearing || 0}deg)">▲</span></div>`,
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
-        className: "",
-      });
-};
+// A live vehicle: a pin in the colour of the line, its number inside and an arrow orbiting it towards its heading
+const vehicleIcon = (v, selected, small) => new L.DivIcon({
+  html: `<div class="vpin vpin-${v.tone}${selected ? " vpin-on" : ""}${small ? " vpin-small" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(v.line).replace(/[^\w]/g, "")}</div>`,
+  iconSize: [34, 34],
+  iconAnchor: [17, 17],
+  className: "",
+});
 
 const STILL = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -96,14 +85,24 @@ const Vehicle = ({ vehicle, selected, small, onSelect, fast = true }) => {
     position={pos}
     icon={icon}
     zIndexOffset={selected ? 1500 : 1000}
-    title={vehicle.line ? `${vehicle.line}` : "Fordon"}
+    title={`${vehicle.line}`}
     eventHandlers={onSelect ? { click: onSelect } : undefined}
   >
-    {vehicle.label && (vehicle.line
-      ? <Tooltip permanent direction="right" offset={[18, 0]} className="map-label">{vehicle.label}</Tooltip>
-      : <Tooltip permanent direction="top" offset={[0, -14]}>{vehicle.label}</Tooltip>)}
+    {vehicle.label && <Tooltip permanent direction="right" offset={[18, 0]} className="map-label">{vehicle.label}</Tooltip>}
   </Marker>
   );
+};
+
+// Live vehicles turn up after the map has opened, often outside the trip (still on their way to it): each time one
+// more appears, the view widens to the trip and every vehicle, so none is off-screen
+const FitVehicles = ({ points, vehicles }) => {
+  const map = useMap();
+  const seen = useRef(0);
+  useEffect(() => {
+    if (vehicles.length > seen.current && points.length) map.fitBounds([...points, ...vehicles], FIT);
+    seen.current = vehicles.length;
+  }, [vehicles.length]); // not on every move: the user may have panned away since
+  return null;
 };
 
 export const TripMap = ({ legs, vehicles = [] }) => {
@@ -140,7 +139,8 @@ export const TripMap = ({ legs, vehicles = [] }) => {
           )}
         </Fragment>
       ))}
-      {legs.map((leg, i) => vehicles[i] && leg.path && <Vehicle key={`v${i}`} vehicle={vehicles[i]} />)}
+      {legs.map((leg, i) => vehicles[i] && leg.path && <Vehicle key={`v${i}`} vehicle={{ ...vehicles[i], line: leg.line, tone: leg.tone }} />)}
+      <FitVehicles points={points} vehicles={legs.flatMap((leg, i) => (vehicles[i] && leg.path ? [[vehicles[i].lat, vehicles[i].lon]] : []))} />
       {first && (
         <CircleMarker center={[first.origin_lat, first.origin_lon]} radius={9} className="stop-dot stop-dot-start">
           <Tooltip permanent direction="top">{first.origin}</Tooltip>

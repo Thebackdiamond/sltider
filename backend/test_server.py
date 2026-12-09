@@ -657,3 +657,21 @@ def test_stop_index_from_gtfs():
     index = build_stop_index.build(zipfile.ZipFile(buf), date(2026, 12, 9), days=7)  # a Wednesday
     assert index["stops"] == {"A": [["07:05", "4", "Radiohuset", 0], ["25:10", "4", "Slussen", 1]]}  # B1: no pickup
     assert index["dates"] == [["20261210", "20261211", "20261214", "20261215"], ["20261212"]]  # 9th removed
+
+
+def test_leg_carries_notices_cancellation_and_planned_times():
+    lift = {"type": "stopInfo", "priority": "veryLow", "infoLinks": [{"title": "Gamla stan: Hissen är avstängd."}]}
+    late = {"type": "tripMessage", "priority": "normal", "infoLinks": [{"title": "Försenad avgång"}]}
+    leg = server.parse_leg({
+        "origin": {"name": "Gamla stan", "departureTimePlanned": "2026-12-09T19:30:00Z", "departureTimeEstimated": "2026-12-09T19:33:10Z"},
+        "destination": {"name": "Slussen", "arrivalTimePlanned": "2026-12-09T19:35:00Z", "arrivalTimeEstimated": "2026-12-09T19:35:40Z"},
+        "transportation": {"disassembledName": "17", "product": {"name": "Tunnelbana"}},
+        "infos": [lift, {**lift, "id": "again"}, late],
+        "realtimeStatus": ["MONITORED", "TRIP_CANCELLED"],
+    })
+    assert leg.deviations == ["Försenad avgång", "Gamla stan: Hissen är avstängd."]  # important first, repeats once
+    assert leg.cancelled
+    assert (leg.departure_time, leg.planned_departure) == ("20:33", "20:30")
+    assert leg.planned_arrival is None  # 40 s late is on time
+    plain = server.parse_leg({"origin": {"name": "a"}, "destination": {"name": "b"}})
+    assert plain.deviations is None and not plain.cancelled and plain.planned_departure is None

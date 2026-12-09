@@ -136,6 +136,10 @@ class TripLeg(BaseModel):
     direction: Optional[str] = None  # where the line is headed
     platform: Optional[str] = None  # platform/stand the leg departs from
     distance_m: Optional[int] = None  # walking distance
+    deviations: Optional[List[str]] = None  # SL's notices for this leg: delays, line notices, lifts out at its stops
+    cancelled: bool = False
+    planned_departure: Optional[str] = None  # HH:MM, only when the live time is a minute or more off it
+    planned_arrival: Optional[str] = None
 
 
 class Trip(BaseModel):
@@ -659,6 +663,27 @@ def point_name(point: dict) -> str:
     return point.get("disassembledName") or point.get("name", "?")
 
 
+INFO_RANK = {"veryHigh": 0, "high": 1, "normal": 2, "low": 3, "veryLow": 4}
+
+
+def leg_notices(leg: dict) -> List[str]:
+    """The leg's notices, most important first. SL attaches lift and escalator notices (stopInfo) to the legs that start
+    or end at that station, and repeats some under several ids."""
+    infos = sorted(leg.get("infos") or [], key=lambda i: INFO_RANK.get(i.get("priority"), 2))
+    titles = (link.get("title", "").strip() for i in infos for link in (i.get("infoLinks") or [])[:1])
+    return list(dict.fromkeys(t for t in titles if t))
+
+
+def planned_if_off(point: dict, kind: str) -> Optional[str]:
+    """The timetable time as HH:MM when the live time is at least a minute away from it."""
+    planned, live = point.get(f"{kind}TimePlanned"), point.get(f"{kind}TimeEstimated")
+    try:
+        off = planned and live and abs((to_stockholm(live) - to_stockholm(planned)).total_seconds()) >= 60
+    except ValueError:
+        return None
+    return format_time(planned) if off else None
+
+
 def parse_leg(leg: dict) -> TripLeg:
     origin_data = leg.get("origin", {})
     dest_data = leg.get("destination", {})
@@ -703,6 +728,11 @@ def parse_leg(leg: dict) -> TripLeg:
         # platformName is the signposted "Läge H" / "Spår 2"; properties.platform is an internal 1-5 counter, not shown anywhere on site
         platform=(origin_data.get("properties") or {}).get("platformName"),
         distance_m=leg.get("distance"),
+        deviations=leg_notices(leg) or None,
+        cancelled=any("CANCELLED" in s for s in (leg.get("realtimeStatus") or [])
+                      + ((origin_data.get("properties") or {}).get("realtimeStatus") or [])),
+        planned_departure=planned_if_off(origin_data, "departure"),
+        planned_arrival=planned_if_off(dest_data, "arrival"),
     )
 
 
