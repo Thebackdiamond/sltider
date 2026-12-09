@@ -1179,19 +1179,15 @@ async def vehicle_position(
 
 # ── Vehicles of a line ────────────────────────────────────────────
 # The realtime feeds name only the trip. Which line a trip belongs to is in SL's static GTFS (trips.txt -> routes.txt),
-# and so is the road it takes (shapes.txt). Trafiklab's download is keyed (TRAFIKLAB_STATIC_KEY) with a quota of about 2 a day, and
-# every server instance needs its own copy: so a GitHub Action (.github/workflows/static-gtfs.yml) fetches it twice a day and
-# publishes the three files used here; STATIC_GTFS_URL points at that copy. Without it, Trafiklab is asked directly.
+# and so is the road it takes (shapes.txt). Trafiklab's download is keyed with a quota of about 2 a day, and every server
+# instance needs its own copy, so the backend never downloads it from Trafiklab: a GitHub Action (.github/workflows/static-gtfs.yml)
+# fetches it twice a day and publishes the three files used here as a release asset, read from STATIC_URL.
 
-STATIC_URL = "https://opendata.samtrafiken.se/gtfs/sl/sl.zip"
+STATIC_URL = os.environ.get("STATIC_GTFS_URL") or "https://github.com/Thebackdiamond/sltider/releases/download/static-gtfs/sl-static.zip"
 STATIC_TTL = 12 * 3600
 _trip_lines_cache = {"data": None, "timestamp": None}
 _trip_lines_lock = asyncio.Lock()
 _static_failed_at = 0.0  # a failed download is not retried for an hour
-
-
-def static_configured() -> bool:
-    return bool(os.environ.get("STATIC_GTFS_URL") or os.environ.get("TRAFIKLAB_STATIC_KEY"))
 
 
 def is_bus_route(route_type: str) -> bool:
@@ -1256,9 +1252,7 @@ async def _load_trip_lines():
     if time.time() - _static_failed_at < 3600:
         raise HTTPException(status_code=503, detail="Static GTFS failed recently")
     try:
-        shared = os.environ.get("STATIC_GTFS_URL")
-        response = await (_client.get(shared, timeout=120, follow_redirects=True) if shared  # GitHub release assets redirect
-                          else _client.get(STATIC_URL, params={"key": os.environ["TRAFIKLAB_STATIC_KEY"]}, timeout=120))
+        response = await _client.get(STATIC_URL, timeout=120, follow_redirects=True)  # GitHub release assets redirect
         if response.status_code != 200:
             raise HTTPException(status_code=502, detail="Static GTFS error")
         return await asyncio.to_thread(parse_trip_lines, response.content)
@@ -1275,7 +1269,7 @@ async def line_vehicles(line_id: int, have: List[str] = Query([], description="S
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
-    if not (os.environ.get("TRAFIKLAB_RT_KEY") and static_configured()):
+    if not os.environ.get("TRAFIKLAB_RT_KEY"):
         return {"configured": False, "vehicles": []}
     if cached_only and not _trip_lines_cache["data"]:
         return {"configured": True, "vehicles": [], "shapes": {}, "now": time.time()}

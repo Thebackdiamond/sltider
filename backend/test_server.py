@@ -8,6 +8,15 @@ import pytest
 import server
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Tests never reach SL or Trafiklab (keyed quotas): a test that needs answers fakes server._client itself."""
+    class Offline:
+        async def get(self, url, *a, **k):
+            raise AssertionError(f"test tried to call {url}")
+    monkeypatch.setattr(server, "_client", Offline())
+
+
 def test_search_ranking():
     assert server.score_match("sodermalm", "Södermalmstorg") > 0
     assert server.score_match("slussen", "Slussen") == 1000
@@ -517,7 +526,6 @@ def test_trip_lines_come_from_static_gtfs():
 def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
     now = time.time()
     monkeypatch.setenv("TRAFIKLAB_RT_KEY", "x")
-    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
     async def lines():
         return [{"id": 924, "line": "14", "transport_mode": "BUS"}]
     monkeypatch.setattr(server, "get_cached_lines", lines)
@@ -542,7 +550,6 @@ def test_failed_static_download_is_not_retried_for_an_hour(monkeypatch):
         async def get(self, *a, **k):
             calls.append(1)
             raise httpx.ConnectTimeout("slow")
-    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
     monkeypatch.setattr(server, "_client", Down())
     monkeypatch.setattr(server, "_static_failed_at", 0.0)
     for _ in range(3):
@@ -594,26 +601,23 @@ def test_line_disruptions_are_cached_but_failures_are_not(monkeypatch):
     assert len(calls) == 2  # the failure was asked again, the answer was not
 
 
-def test_static_gtfs_comes_from_the_shared_copy_when_set(monkeypatch):
+def test_static_gtfs_never_comes_from_trafiklab(monkeypatch):
     asked = []
     class Copy:
         async def get(self, url, **k):
             asked.append((url, k.get("params")))
             return httpx.Response(500)
-    monkeypatch.setenv("STATIC_GTFS_URL", "https://example.org/sl-static.zip")
-    monkeypatch.delenv("TRAFIKLAB_STATIC_KEY", raising=False)
+    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
     monkeypatch.setattr(server, "_client", Copy())
     monkeypatch.setattr(server, "_static_failed_at", 0.0)
     with pytest.raises(Exception):
         asyncio.run(server._load_trip_lines())
-    assert asked == [("https://example.org/sl-static.zip", None)]  # no Trafiklab key spent
-    assert server.static_configured()
+    assert asked == [(server.STATIC_URL, None)] and "samtrafiken" not in server.STATIC_URL  # the shared copy, no key spent
 
 
 def test_line_vehicles_are_placed_once_per_realtime_refresh(monkeypatch):
     now = time.time()
     monkeypatch.setenv("TRAFIKLAB_RT_KEY", "x")
-    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
     async def lines():
         return [{"id": 925, "line": "15", "transport_mode": "BUS"}]
     monkeypatch.setattr(server, "get_cached_lines", lines)
