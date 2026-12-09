@@ -38,7 +38,7 @@ import {
   Moon,
 } from "lucide-react";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "/_/backend"; // same domain on Vercel; .env.development points elsewhere
 const API = `${BACKEND_URL}/api`;
 axios.defaults.timeout = 20000;
 

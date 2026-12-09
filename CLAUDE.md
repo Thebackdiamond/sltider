@@ -27,7 +27,7 @@ yarn test --watchAll=false path/to/x.test.js   # single file
 
 Frontend tests are in `frontend/src/lib/` (`departures.test.js`, `useDismiss.test.js`); the backend has `backend/test_server.py` (pytest, not in requirements.txt). There is no lint script, and ESLint is disabled in `craco.config.js`.
 
-Env vars: `frontend/.env.development` sets `REACT_APP_BACKEND_URL` for `yarn start` (the frontend appends `/api`); production builds must get it from the Vercel environment. `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY` and `TRAFIKLAB_STATIC_KEY`; on Vercel set them as environment variables.
+Env vars: `frontend/.env.development` sets `REACT_APP_BACKEND_URL` for `yarn start` (the frontend appends `/api`); without it the app uses `/_/backend` on its own domain, which is how Vercel serves it. `backend/.env` sets `CORS_ORIGINS` (comma-separated). `backend/.env.local` (excluded locally via `.git/info/exclude`, not committed) sets `TRAFIKLAB_RT_KEY` and `TRAFIKLAB_STATIC_KEY`; on Vercel set them as environment variables.
 
 ## Architecture
 
@@ -57,7 +57,7 @@ All routes are under `/api`: `stops/search`, `departures/{site_id}`, `trips`, `n
 
 ## Deployment
 
-Vercel, configured in the root `vercel.json` as two services: the frontend at `/` and the backend at `/_/backend`. `index.js` includes Vercel Analytics and Speed Insights.
+Vercel, configured in the root `vercel.json` as two `services` routed by `rewrites`: the frontend at `/` and the backend at `/_/backend`, in `arn1` (Stockholm). Vercel passes the full path on, so the backend strips `/_/backend` itself (`FastAPI(root_path=...)`). `index.js` includes Vercel Analytics and Speed Insights.
 
 ## Repository quirks
 
