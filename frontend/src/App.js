@@ -544,10 +544,27 @@ const LINE_QUERY = /^\d{1,3}[a-z]?$/i; // what a line number looks like: 4, 14, 
 const LinePanel = ({ line, onClose }) => {
   const [info, setInfo] = useState(null); // line, disruptions and track; null while loading, false on error
   const [live, setLive] = useState(null); // live vehicles; null while loading, false on error
+  const [openDev, setOpenDev] = useState(null); // the disruption whose details are shown
+  const [rolling, setRolling] = useState(true); // the disruption row steps on by itself until the user touches it
+  const devRow = useRef(null);
+  useEffect(() => {
+    if (!rolling || openDev !== null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = setInterval(() => {
+      const row = devRow.current;
+      if (!row || document.hidden || row.scrollWidth <= row.clientWidth) return; // everything fits: stay still
+      const atEnd = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+      const pad = row.children[0].offsetLeft; // the row's side padding
+      const next = [...row.children].find((li) => li.offsetLeft - pad > row.scrollLeft + 1);
+      row.scrollTo({ left: atEnd || !next ? 0 : next.offsetLeft - pad, behavior: "smooth" });
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [rolling, openDev, info]);
   // vehicles every 15 s while the page is visible; the line info again on each tick until it has loaded once
   useEffect(() => {
     setInfo(null);
     setLive(null);
+    setOpenDev(null);
+    setRolling(true);
     let stale = false;
     let gotInfo = false;
     let shapes = {}; // road shapes so far: the server leaves out the ones named in `have`
@@ -584,23 +601,37 @@ const LinePanel = ({ line, onClose }) => {
       {info === false && <p className="text-sm text-danger" role="alert">{t("Kunde inte hämta linjen just nu.")}</p>}
       {info && !info.deviations && <p className="text-sm text-muted-foreground">{t("Kunde inte hämta störningar just nu.")}</p>}
       {info?.deviations && (info.deviations.length ? (
-        <ul>
-          {info.deviations.map((d, i) => (
-            <li key={i} className="text-sm">
-              <details>
-                <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-semibold text-foreground"><AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />{d.header}</summary>
-                <p className="mt-1 whitespace-pre-line text-muted-foreground">{d.details}</p>
-              </details>
-            </li>
-          ))}
-        </ul>
+        <div>
+          {/* one swipeable row; a tap shows that disruption's details below it */}
+          <ul
+            ref={devRow}
+            className="relative flex gap-2 overflow-x-auto snap-x scroll-px-4 -mx-4 px-4 pb-1"
+            onPointerDown={() => setRolling(false)} onWheel={() => setRolling(false)} onFocus={() => setRolling(false)}
+          >
+            {info.deviations.map((d, i) => (
+              <li key={i} className="snap-start flex-shrink-0">
+                <button
+                  type="button"
+                  aria-expanded={openDev === i}
+                  onClick={() => setOpenDev(openDev === i ? null : i)}
+                  className={`flex min-h-11 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-sm font-semibold text-foreground ${openDev === i ? "border-highlight" : "border-border"}`}
+                >
+                  <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />{d.header}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {openDev !== null && info.deviations[openDev] && (
+            <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{info.deviations[openDev].details || info.deviations[openDev].header}</p>
+          )}
+        </div>
       ) : <p className="text-sm text-muted-foreground">{t("Inga störningar just nu")}</p>)}
       {(vehicles.length > 0 || info?.path) && (
         <div className="h-72 rounded overflow-hidden">
           <MapBox label={t("Karta över linje {0}", line.line)}>
             {vehicles.length
-              ? <VehicleMap vehicles={vehicles} path={info?.path} tone={tone} fitAll />
-              : <LineMap path={info.path} mode={line.transport_mode} tone={tone} />}
+              ? <VehicleMap vehicles={vehicles} path={info?.path} lineStops={info?.stops} tone={tone} fitAll />
+              : <LineMap path={info.path} stops={info.stops} mode={line.transport_mode} tone={tone} />}
           </MapBox>
         </div>
       )}

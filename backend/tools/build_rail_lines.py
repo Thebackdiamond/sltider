@@ -1,13 +1,16 @@
-"""Build backend/rail_lines.json: the track of every SL rail line, from OpenStreetMap.
+"""Build backend/rail_lines.json: the track of every SL rail line, from OpenStreetMap, and rail_stops.json: its stations.
 
-Run by hand when lines change (a few times a year):  python backend/tools/build_rail_lines.py
+Run by hand when lines change (a few times a year):  python backend/tools/build_rail_lines.py  (--stops: stations only)
 The app never calls Overpass itself: the public servers are often at capacity.
 
 Data: (c) OpenStreetMap contributors, ODbL. The map already shows the attribution.
 Output: {"10": [[lat, lon], ...], ...}  one path per line designation (the one SL shows on the board).
+Stations come from SL's stop points (OSM's stop lists are incomplete): those of the line's kind within STOP_M of its track,
+in track order -> rail_stops.json {"10": [[lat, lon, name], ...], ...}.
 """
 import json
 import math
+import re
 import sys
 import time
 import urllib.error
@@ -31,6 +34,15 @@ area["ISO3166-2"="SE-AB"]->.a;
 out geom;"""
 OUT = Path(__file__).resolve().parent.parent / "rail_lines.json"
 TOLERANCE_M = 4  # simplify: drop points closer than this to the line they sit on
+STOPS_OUT = OUT.with_name("rail_stops.json")
+STOP_POINTS = "https://transport.integration.sl.se/v1/stop-points"
+STOP_M = 60  # a platform this close to the track is a stop of the line
+END_M = 150  # at either end of the track: OSM's track can stop short of the last platform (Kungsträdgården)
+# stop areas on the track that no train stops at: depots, Kymlinge (never opened), Djurgården's tram loops.
+# shortcut: a hand list, check the printed stops after a rebuild
+NOT_STOPS = re.compile(r"uppställning|^Kymlinge|slingan$")
+METRO = {"10", "11", "13", "14", "17", "18", "19"}
+STATION_TYPE = {"METRO": "METROSTN", "TRAIN": "RAILWSTN", "TRAM": "TRAMSTN"}
 
 
 def fetch(query, rounds=6):
@@ -119,6 +131,23 @@ def dist_to_segment(p, a, b):
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
+def kind(ref):
+    return "METRO" if ref in METRO else "TRAIN" if int(ref.rstrip("X")) >= 40 else "TRAM"
+
+
+def stations_along(path, platforms):
+    """[lat, lon, name] of each station with a platform within STOP_M of the path (END_M of its ends), ordered along it."""
+    found = {}  # station name -> (track piece, metres into it, lat, lon): pieces are long, so two stations can share one
+    for p in platforms:
+        pt, name = (p["lat"], p["lon"]), p["stop_area"]["name"]
+        d, i = min((dist_to_segment(pt, a, b), i) for i, (a, b) in enumerate(zip(path, path[1:])))
+        near = d <= STOP_M or min(metres(pt, path[0]), metres(pt, path[-1])) <= END_M
+        at = (i, metres(path[i], pt))
+        if near and not NOT_STOPS.search(name) and (name not in found or at < found[name][:2]):
+            found[name] = (*at, round(p["lat"], 5), round(p["lon"], 5))
+    return [[lat, lon, name] for name, (_, _, lat, lon) in sorted(found.items(), key=lambda kv: kv[1])]
+
+
 def main():
     elements = fetch(QUERY)["elements"]
     best = {}  # ref -> (paths, name)
@@ -148,7 +177,22 @@ def main():
         out[ref] = [[round(lat, 5), round(lon, 5)] for lat, lon in main_path]
     OUT.write_text(json.dumps(out, separators=(",", ":")))
     print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB, {len(out)} lines)")
+    write_stops(out)
+
+
+def write_stops(tracks):
+    with urllib.request.urlopen(STOP_POINTS, timeout=60) as r:
+        points = [p for p in json.load(r) if p.get("type") == "PLATFORM"]
+    stops = {}
+    for ref, path in tracks.items():
+        stops[ref] = stations_along(path, [p for p in points if p["stop_area"]["type"] == STATION_TYPE[kind(ref)]])
+        print(f"{ref:>4}  {len(stops[ref]):3} stops  {stops[ref][0][2] if stops[ref] else ''} - {stops[ref][-1][2] if stops[ref] else ''}")
+    STOPS_OUT.write_text(json.dumps(stops, ensure_ascii=False, separators=(",", ":")))
+    print(f"wrote {STOPS_OUT}")
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--stops"]:  # only the stations, on the tracks already saved
+        write_stops(json.loads(OUT.read_text()))
+    else:
+        main()

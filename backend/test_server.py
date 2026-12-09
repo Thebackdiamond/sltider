@@ -241,6 +241,11 @@ def test_rail_lines_file_is_sane():
         assert len(path) >= 2, line
         assert all(58.5 < lat < 60.2 and 16.8 < lon < 19.2 for lat, lon in path), line  # Stockholm region
         assert all(server._locate(path, p)[0] < 1 for p in path[:: max(1, len(path) // 10)]), line  # self-consistent
+    assert set(server.RAIL_STOPS) == set(server.RAIL_LINES)
+    names = lambda line: [s[2] for s in server.RAIL_STOPS[line]]
+    assert (names("13")[0], names("13")[-1]) == ("Ropsten", "Norsborg")  # ends included
+    assert names("18").index("Rådmansgatan") < names("18").index("Hötorget")  # in track order, also on one long straight piece
+    assert all(len(stops) >= 5 for stops in server.RAIL_STOPS.values())
 
 
 def test_vehicle_answer_carries_the_stop_point_position(monkeypatch):
@@ -478,15 +483,18 @@ def test_leave_now_skips_trips_that_have_already_left(monkeypatch):
 
 def test_line_search_matches_the_exact_number(monkeypatch):
     lines = [
-        {"id": 14, "line": "14", "transport_mode": "METRO"},
-        {"id": 140, "line": "140", "transport_mode": "BUS"},
-        {"id": 42, "line": "42X", "transport_mode": "TRAIN"},
+        {"id": 14, "line": "14", "transport_mode": "METRO", "group": "Tunnelbanans röda linje"},
+        {"id": 924, "line": "14", "transport_mode": "BUS", "group": "Ersättningsbuss"},
+        {"id": 140, "line": "140", "transport_mode": "BUS", "group": ""},
+        {"id": 42, "line": "42X", "transport_mode": "TRAIN", "group": "Pendeltåg"},
+        {"id": 999, "line": "99X", "transport_mode": "BUS", "group": "Ersättningsbuss"},
     ]
     async def fake():
         return lines
     monkeypatch.setattr(server, "get_cached_lines", fake)
     assert [l["id"] for l in asyncio.run(server.search_lines("14"))] == [14]
     assert [l["id"] for l in asyncio.run(server.search_lines("42x"))] == [42]
+    assert [l["id"] for l in asyncio.run(server.search_lines("99x"))] == [999]  # only a replacement bus: still found
 
 
 def test_trip_lines_come_from_static_gtfs():

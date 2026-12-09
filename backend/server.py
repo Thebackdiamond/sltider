@@ -857,14 +857,16 @@ async def get_cached_lines():
 
 @api_router.get("/lines/search")
 async def search_lines(q: str = Query(..., min_length=1, max_length=10)):
-    """Lines whose number is exactly q (a number can be both a bus and a train line)."""
+    """Lines whose number is exactly q. A rail line's replacement buses share its number: they are left out (a deviation
+    tells about them) unless nothing else has the number."""
     q = q.strip().upper()
-    return [l for l in await get_cached_lines() if l["line"].upper() == q]
+    found = [l for l in await get_cached_lines() if l["line"].upper() == q]
+    return [l for l in found if l["group"] != "Ersättningsbuss"] or found
 
 
 @api_router.get("/lines/{line_id}")
 async def line_info(line_id: int):
-    """A line, its current disruptions and, for rail, its track."""
+    """A line, its current disruptions and, for rail, its track and stations."""
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
@@ -881,8 +883,10 @@ async def line_info(line_id: int):
             v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
             if v:
                 deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
-    path = RAIL_LINES.get(line["line"]) if line["transport_mode"] in RAIL_MODES else None
-    return {**line, "deviations": deviations, "path": path}
+    rail = line["transport_mode"] in RAIL_MODES
+    path = RAIL_LINES.get(line["line"]) if rail else None
+    stops = [{"lat": a, "lon": o, "name": n} for a, o, n in RAIL_STOPS.get(line["line"], [])] if rail else None
+    return {**line, "deviations": deviations, "path": path, "stops": stops}
 
 
 @api_router.get("/nearby")
@@ -1030,6 +1034,11 @@ try:
     RAIL_LINES = json.loads((ROOT_DIR / "rail_lines.json").read_text())
 except (OSError, ValueError):
     RAIL_LINES = {}  # without it the map falls back to straight lines between stops
+# Their stations in track order, from the same tool: {"10": [[lat, lon, name], ...]}
+try:
+    RAIL_STOPS = json.loads((ROOT_DIR / "rail_stops.json").read_text())
+except (OSError, ValueError):
+    RAIL_STOPS = {}
 RAIL_MODES = {"METRO", "TRAIN", "TRAM"}  # buses reuse the numbers (40, 43...), and have too many stops to need this
 OFF_TRACK = 200  # metres: a stop further than this from the line is not on it (real stops sit 10-90 m off, a few 160)
 

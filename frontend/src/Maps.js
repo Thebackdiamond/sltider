@@ -203,11 +203,22 @@ export const StopMap = ({ stop }) => (
   </MapContainer>
 );
 
-// A rail line's whole track
-export const LineMap = ({ path, mode, tone }) => (
+// A whole line's stations: a dot each, a larger ring at both ends
+const LineStops = ({ stops }) => stops.map((p, k) => {
+  const end = k === 0 || k === stops.length - 1;
+  return (
+    <CircleMarker key={k} center={[p.lat, p.lon]} radius={end ? 6 : 3} className={`stop-dot ${end ? "stop-dot-start" : "stop-dot-mini"}`}>
+      <Tooltip direction="top" className="map-label">{p.name}</Tooltip>
+    </CircleMarker>
+  );
+});
+
+// A rail line's whole track and stations
+export const LineMap = ({ path, stops, mode, tone }) => (
   <MapContainer bounds={path} boundsOptions={FIT} style={{ height: "100%", width: "100%" }} scrollWheelZoom={false} dragging={TOUCH_DRAG}>
     <BaseTiles />
     <Polyline positions={path} className={legClass(mode, tone)} weight={5} />
+    <LineStops stops={stops || []} />
   </MapContainer>
 );
 
@@ -215,8 +226,8 @@ export const LineMap = ({ path, mode, tone }) => (
 // line is drawn, faded where the vehicle has already been. Rail follows the real track and buses their road (`path`,
 // `aheadPath`); without one the line is a smooth curve through every stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
 // `tone` are the clicked departure's, for when it has no vehicle on the map.
-// `fitAll`: open on every vehicle (a whole line) instead of the first one and the stop
-export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll }) => {
+// `fitAll`: open on every vehicle (a whole line) instead of the first one and the stop; `lineStops`: the line's stations, shown until a vehicle is picked
+export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll, lineStops }) => {
   // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave
   const [selId, setSelId] = useState(null);
   const cur = vehicles.find((v) => v.id === selId) || (fitAll ? null : vehicles[0]); // a whole line: the feed order changes, so only a tap picks one
@@ -244,6 +255,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
             {whole.length > 1 && <Polyline positions={whole} className={`route-leg route-past route-${tone}`} weight={6} />}
             {ahead.length > 1 && <Polyline positions={ahead} className={`route-leg route-${tone}`} weight={6} />}
           </>}
+      {!route && lineStops && <LineStops stops={lineStops} />}
       {(route || []).map((p, k) => (
         <CircleMarker key={k} center={[p.lat, p.lon]} radius={2.5} className={`stop-dot stop-dot-mini${p.passed ? " stop-dot-past" : ""}`}>
           <Tooltip direction="top" className="map-label">{p.name}</Tooltip>
