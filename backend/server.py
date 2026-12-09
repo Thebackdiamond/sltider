@@ -520,7 +520,7 @@ _dep_inflight: dict = {}  # (site_id, forecast) -> running fetch
 
 @api_router.get("/departures/{site_id}", response_model=DeparturesResponse)
 async def get_departures(
-    site_id: str, forecast: int = Query(60, ge=1, le=240, description="Forecast in minutes")
+    site_id: int, forecast: int = Query(60, ge=1, le=240, description="Forecast in minutes")
 ):
     """Get real-time departures for a specific stop/station"""
     key = (site_id, forecast)
@@ -529,7 +529,7 @@ async def get_departures(
         return hit[1]
     task = _dep_inflight.get(key)
     if task is None:  # callers that arrive while a fetch runs wait for it instead of starting their own
-        task = _dep_inflight[key] = asyncio.ensure_future(_fetch_departures(site_id, forecast))
+        task = _dep_inflight[key] = asyncio.ensure_future(_fetch_departures(str(site_id), forecast))
         task.add_done_callback(lambda _: _dep_inflight.pop(key, None))
     response = await asyncio.shield(task)
     now = time.time()
@@ -872,23 +872,37 @@ async def line_info(line_id: int):
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
+    deviations = await line_deviations(line_id)
+    rail = line["transport_mode"] in RAIL_MODES
+    path = RAIL_LINES.get(line["line"]) if rail else None
+    stops = [{"lat": a, "lon": o, "name": n} for a, o, n in RAIL_STOPS.get(line["line"], [])] if rail else None
+    return {**line, "deviations": deviations, "path": path, "stops": stops}
+
+
+DEV_TTL = 60  # seconds: disruption notices change over minutes, and every open line card asks every 15 s
+_dev_cache: dict = {}  # line id -> (timestamp, deviations)
+
+
+async def line_deviations(line_id: int):
+    """The line's current disruptions as [{header, details}], or None when SL does not answer (not cached)."""
+    hit = _dev_cache.get(line_id)
+    if hit and time.time() - hit[0] < DEV_TTL:
+        return hit[1]
     try:
         response = await _client.get(f"{SL_DEVIATIONS_BASE}/messages", params={"line": line_id, "transport_authority": 1})
         messages = response.json() if response.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         messages = None
-    deviations = None  # unavailable: the card still shows the line and its map
-    if messages is not None:
-        deviations = []
-        for m in messages:
-            variants = m.get("message_variants") or []
-            v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
-            if v:
-                deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
-    rail = line["transport_mode"] in RAIL_MODES
-    path = RAIL_LINES.get(line["line"]) if rail else None
-    stops = [{"lat": a, "lon": o, "name": n} for a, o, n in RAIL_STOPS.get(line["line"], [])] if rail else None
-    return {**line, "deviations": deviations, "path": path, "stops": stops}
+    if messages is None:
+        return None  # unavailable: the card still shows the line and its map
+    deviations = []
+    for m in messages:
+        variants = m.get("message_variants") or []
+        v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
+        if v:
+            deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
+    _dev_cache[line_id] = (time.time(), deviations)  # bounded: one entry per SL line
+    return deviations
 
 
 @api_router.get("/nearby")
@@ -945,7 +959,7 @@ async def nearby_stops(
 # ── Live vehicles (Trafiklab GTFS Regional Realtime) ─────────────
 
 RT_BASE = "https://opendata.samtrafiken.se/gtfs-rt/sl"
-RT_TTL = 15  # seconds; one fetch is shared by every request
+RT_TTL = 30  # seconds; one fetch (2 calls) is shared by every request. Bronze key: ~30 000 calls a month, so ~120 an hour while a map is open
 _realtime_cache = {"data": None, "timestamp": None}
 _realtime_lock = asyncio.Lock()
 _gids_cache = {"data": None, "timestamp": None}
@@ -1165,13 +1179,19 @@ async def vehicle_position(
 
 # ── Vehicles of a line ────────────────────────────────────────────
 # The realtime feeds name only the trip. Which line a trip belongs to is in SL's static GTFS (trips.txt -> routes.txt),
-# and so is the road it takes (shapes.txt). It is a separate keyed download (TRAFIKLAB_STATIC_KEY) of tens of MB, so it is fetched at most every 12 hours.
+# and so is the road it takes (shapes.txt). Trafiklab's download is keyed (TRAFIKLAB_STATIC_KEY) with a quota of about 2 a day, and
+# every server instance needs its own copy: so a GitHub Action (.github/workflows/static-gtfs.yml) fetches it twice a day and
+# publishes the three files used here; STATIC_GTFS_URL points at that copy. Without it, Trafiklab is asked directly.
 
 STATIC_URL = "https://opendata.samtrafiken.se/gtfs/sl/sl.zip"
 STATIC_TTL = 12 * 3600
 _trip_lines_cache = {"data": None, "timestamp": None}
 _trip_lines_lock = asyncio.Lock()
-_static_failed_at = 0.0  # a failed download is not retried for an hour: the quota is about 2 downloads a day
+_static_failed_at = 0.0  # a failed download is not retried for an hour
+
+
+def static_configured() -> bool:
+    return bool(os.environ.get("STATIC_GTFS_URL") or os.environ.get("TRAFIKLAB_STATIC_KEY"))
 
 
 def is_bus_route(route_type: str) -> bool:
@@ -1236,7 +1256,9 @@ async def _load_trip_lines():
     if time.time() - _static_failed_at < 3600:
         raise HTTPException(status_code=503, detail="Static GTFS failed recently")
     try:
-        response = await _client.get(STATIC_URL, params={"key": os.environ["TRAFIKLAB_STATIC_KEY"]}, timeout=120)
+        shared = os.environ.get("STATIC_GTFS_URL")
+        response = await (_client.get(shared, timeout=120, follow_redirects=True) if shared  # GitHub release assets redirect
+                          else _client.get(STATIC_URL, params={"key": os.environ["TRAFIKLAB_STATIC_KEY"]}, timeout=120))
         if response.status_code != 200:
             raise HTTPException(status_code=502, detail="Static GTFS error")
         return await asyncio.to_thread(parse_trip_lines, response.content)
@@ -1253,7 +1275,7 @@ async def line_vehicles(line_id: int, have: List[str] = Query([], description="S
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
-    if not (os.environ.get("TRAFIKLAB_RT_KEY") and os.environ.get("TRAFIKLAB_STATIC_KEY")):
+    if not (os.environ.get("TRAFIKLAB_RT_KEY") and static_configured()):
         return {"configured": False, "vehicles": []}
     if cached_only and not _trip_lines_cache["data"]:
         return {"configured": True, "vehicles": [], "shapes": {}, "now": time.time()}
@@ -1262,6 +1284,19 @@ async def line_vehicles(line_id: int, have: List[str] = Query([], description="S
         cached(_trip_lines_cache, _trip_lines_lock, STATIC_TTL, _load_trip_lines),
         cached(_gids_cache, _gids_lock, 86400, _load_gids),
     )
+    # placing each stop on each vehicle's road takes ~15 ms a vehicle: done once per line and realtime refresh, not per viewer
+    hit = _line_vehicles_cache.get(line_id)
+    if not hit or hit[0] is not realtime:
+        hit = _line_vehicles_cache[line_id] = (realtime, *_place_line_vehicles(line, realtime, static, all_gids))
+    _, vehicles, shapes = hit
+    return {"configured": True, "vehicles": vehicles, "shapes": {s: p for s, p in shapes.items() if s not in have}, "now": time.time()}
+
+
+_line_vehicles_cache: dict = {}  # line id -> (the realtime data it was built from, vehicles, shapes); bounded by the number of lines
+
+
+def _place_line_vehicles(line, realtime, static, all_gids):
+    """(vehicles, shape id -> path) of the line's reporting vehicles."""
     key = (line["line"], line["transport_mode"] == "BUS")
     now = time.time()
     track = RAIL_LINES.get(line["line"])
@@ -1273,10 +1308,10 @@ async def line_vehicles(line_id: int, have: List[str] = Query([], description="S
         todo = [[p["lat"], p["lon"]] for p in route if not p["passed"]]
         path, ahead = trip_path(static, line["line"], line["transport_mode"], trip, todo, [v["lat"], v["lon"]])
         sid = static["shape"].get(trip) if path and path is not track else None
-        if sid and sid not in have:
+        if sid:
             shapes[sid] = path
         vehicles.append({**v, "id": trip, "route": route, "ahead_path": ahead, "shape": sid})
-    return {"configured": True, "vehicles": vehicles, "shapes": shapes, "now": now}
+    return vehicles, shapes
 
 
 # ── App setup ────────────────────────────────────────────────────

@@ -44,31 +44,12 @@ let webpackConfig = {
         const CompressionPlugin = require('compression-webpack-plugin');
         webpackConfig.plugins.push(new CompressionPlugin());
         
-        // Optimize CSS loading to prevent render blocking
+        // CSS chunks load without the plugin's runtime (see CLAUDE.md: the map CSS stays in App.js for this reason)
         const MiniCssExtractPlugin = webpackConfig.plugins.find(
           plugin => plugin.constructor.name === 'MiniCssExtractPlugin'
         );
-        
         if (MiniCssExtractPlugin) {
-          MiniCssExtractPlugin.options = {
-            ...MiniCssExtractPlugin.options,
-            runtime: false,
-            insert: (linkTag) => {
-              // Load CSS asynchronously with high priority
-              linkTag.rel = 'preload';
-              linkTag.as = 'style';
-              linkTag.onload = function() {
-                this.onload = null;
-                this.rel = 'stylesheet';
-              };
-              // Add media print trick for faster rendering
-              linkTag.media = 'print';
-              linkTag.onload = function() {
-                this.onload = null;
-                this.media = 'all';
-              };
-            },
-          };
+          MiniCssExtractPlugin.options = { ...MiniCssExtractPlugin.options, runtime: false };
         }
       }
 

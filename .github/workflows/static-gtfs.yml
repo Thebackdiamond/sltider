@@ -1,0 +1,32 @@
+name: Static GTFS copy
+
+# Trafiklab allows about 2 downloads of SL's timetable a day, but every backend instance needs it (line vehicles and
+# their road shapes). This fetches it twice a day and publishes only the three files the backend reads as the release
+# asset static-gtfs/sl-static.zip; the backend's STATIC_GTFS_URL points at it.
+on:
+  schedule:
+    - cron: "40 2,14 * * *"  # 02:40 and 14:40 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download from Trafiklab
+        env:
+          KEY: ${{ secrets.TRAFIKLAB_STATIC_KEY }}
+        run: curl -fsS --retry 2 -o sl.zip "https://opendata.samtrafiken.se/gtfs/sl/sl.zip?key=$KEY"
+      - name: Keep routes, trips and shapes
+        run: |
+          unzip -q sl.zip routes.txt trips.txt shapes.txt -d slim
+          (cd slim && zip -q -9 ../sl-static.zip routes.txt trips.txt shapes.txt)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view static-gtfs >/dev/null 2>&1 || gh release create static-gtfs --title "Static GTFS copy" --notes "Refreshed twice a day by .github/workflows/static-gtfs.yml"
+          gh release upload static-gtfs sl-static.zip --clobber

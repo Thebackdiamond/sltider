@@ -63,8 +63,9 @@ const vehicleIcon = (v, selected, small) => {
 const STILL = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 // Between reports the vehicle moves on at its reported speed (lib/drift); a new report is glided to over a second
-// (jumped to when the user prefers less motion), so a correction does not teleport it
-const useDriftedPosition = (vehicle) => {
+// (jumped to when the user prefers less motion), so a correction does not teleport it.
+// `fast`: moved 5 times a second; otherwise once a second outside a glide (a whole line's buses would re-render 150 times a second)
+const useDriftedPosition = (vehicle, fast) => {
   const shown = useRef(null);
   const [pos, setPos] = useState([vehicle.lat, vehicle.lon]);
   useEffect(() => {
@@ -76,16 +77,18 @@ const useDriftedPosition = (vehicle) => {
       const k = !from || STILL ? 1 : Math.min((Date.now() - start) / 1000, 1);
       shown.current = [from ? from[0] + (g[0] - from[0]) * k : g[0], from ? from[1] + (g[1] - from[1]) * k : g[1]];
       setPos(shown.current);
+      const gliding = from && Date.now() - start < 1000;
+      id = setTimeout(tick, STILL || !(fast || gliding) ? 1000 : 200);
     };
+    let id;
     tick();
-    const id = setInterval(tick, STILL ? 1000 : 200);
-    return () => clearInterval(id);
-  }, [vehicle.lat, vehicle.lon, vehicle.timestamp, vehicle.ahead, vehicle.skew, vehicle.route]);
+    return () => clearTimeout(id);
+  }, [vehicle.lat, vehicle.lon, vehicle.timestamp, vehicle.ahead, vehicle.skew, vehicle.route, fast]);
   return pos;
 };
 
-const Vehicle = ({ vehicle, selected, small, onSelect }) => {
-  const pos = useDriftedPosition(vehicle);
+const Vehicle = ({ vehicle, selected, small, onSelect, fast = true }) => {
+  const pos = useDriftedPosition(vehicle, fast);
   // the same icon object while nothing on it changes: a new one would rebuild the marker five times a second
   const icon = useMemo(() => vehicleIcon(vehicle, selected, small), [heading(vehicle), vehicle.bearing, vehicle.line, vehicle.tone, selected, small]);
   return (
@@ -268,7 +271,7 @@ export const VehicleMap = ({ vehicles, picked, route: ownRoute, path: ownPath, a
           <Tooltip permanent direction="auto" className="map-label">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} small={!!cur && v !== cur} onSelect={() => setSelId(selId === v.id ? null : v.id)} />)}
+      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} small={!!cur && v !== cur} fast={v === cur || vehicles.length <= 3} onSelect={() => setSelId(selId === v.id ? null : v.id)} />)}
     </MapContainer>
   );
 };

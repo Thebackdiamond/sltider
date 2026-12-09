@@ -570,3 +570,62 @@ def test_backend_answers_with_and_without_the_vercel_prefix():
     assert client.get("/_/backend/api/stops/search", params={"q": "x"}).status_code == 422  # routed: q is too short
     assert client.get("/api/stops/search", params={"q": "x"}).status_code == 422
     assert client.get("/_/backend/nope").status_code == 404
+
+
+def test_departures_take_only_numeric_stop_ids():
+    from fastapi.testclient import TestClient
+
+    assert TestClient(server.app).get("/api/departures/1%3Fx").status_code == 422  # "1?x" never reaches SL
+
+
+def test_line_disruptions_are_cached_but_failures_are_not(monkeypatch):
+    calls = []
+    class SL:
+        status = 429
+        async def get(self, *a, **k):
+            calls.append(1)
+            return httpx.Response(SL.status, json=[{"message_variants": [{"language": "sv", "header": "H", "details": " d "}]}])
+    monkeypatch.setattr(server, "_client", SL())
+    server._dev_cache.clear()
+    assert asyncio.run(server.line_deviations(7)) is None
+    SL.status = 200
+    assert asyncio.run(server.line_deviations(7)) == [{"header": "H", "details": "d"}]
+    assert asyncio.run(server.line_deviations(7)) == [{"header": "H", "details": "d"}]
+    assert len(calls) == 2  # the failure was asked again, the answer was not
+
+
+def test_static_gtfs_comes_from_the_shared_copy_when_set(monkeypatch):
+    asked = []
+    class Copy:
+        async def get(self, url, **k):
+            asked.append((url, k.get("params")))
+            return httpx.Response(500)
+    monkeypatch.setenv("STATIC_GTFS_URL", "https://example.org/sl-static.zip")
+    monkeypatch.delenv("TRAFIKLAB_STATIC_KEY", raising=False)
+    monkeypatch.setattr(server, "_client", Copy())
+    monkeypatch.setattr(server, "_static_failed_at", 0.0)
+    with pytest.raises(Exception):
+        asyncio.run(server._load_trip_lines())
+    assert asked == [("https://example.org/sl-static.zip", None)]  # no Trafiklab key spent
+    assert server.static_configured()
+
+
+def test_line_vehicles_are_placed_once_per_realtime_refresh(monkeypatch):
+    now = time.time()
+    monkeypatch.setenv("TRAFIKLAB_RT_KEY", "x")
+    monkeypatch.setenv("TRAFIKLAB_STATIC_KEY", "x")
+    async def lines():
+        return [{"id": 925, "line": "15", "transport_mode": "BUS"}]
+    monkeypatch.setattr(server, "get_cached_lines", lines)
+    placed = []
+    real = server._place_line_vehicles
+    monkeypatch.setattr(server, "_place_line_vehicles", lambda *a: placed.append(1) or real(*a))
+    feed = lambda: {"stops": {}, "routes": {}, "positions": {"t1": {"lat": 59.3, "lon": 18.0, "bearing": 0, "speed": 0, "timestamp": now}}}
+    server._realtime_cache.update(timestamp=now, data=feed())
+    server._trip_lines_cache.update(timestamp=now, data={"lines": {"t1": ("15", True)}, "shape": {}, "shapes": {}})
+    server._gids_cache.update(timestamp=now, data={"place": {}})
+    for _ in range(3):  # three viewers
+        assert [v["id"] for v in asyncio.run(server.line_vehicles(925, have=[]))["vehicles"]] == ["t1"]
+    server._realtime_cache.update(timestamp=now, data=feed())  # the feed refreshed
+    asyncio.run(server.line_vehicles(925, have=[]))
+    assert len(placed) == 2
