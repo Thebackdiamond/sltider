@@ -28,6 +28,7 @@ const EN = {
   "Ta bort bevakning för linje {0} mot {1}": "Remove alert for line {0} towards {1}",
   "Bevaka avgång för linje {0} mot {1}": "Watch departure for line {0} towards {1}",
   "Inställd": "Cancelled",
+  "Störning": "Disruption",
   "ordinarie tid": "scheduled",
   "Nu": "Now",
   "Sökningen misslyckades. Kontrollera anslutningen och försök igen.": "Search failed. Check your connection and try again.",

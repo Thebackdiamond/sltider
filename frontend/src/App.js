@@ -25,6 +25,7 @@ import {
   RefreshCw,
   Navigation,
   AlertTriangle,
+  OctagonX,
   History,
   LocateFixed,
   X,
@@ -1686,6 +1687,9 @@ const Home = () => {
                             <span key={li} className="flex items-center gap-1">
                               {li > 0 && <ArrowRight className="w-3 h-3 text-muted-foreground" aria-hidden="true" />}
                               <LegBadge leg={leg} />
+                              {leg.cancelled
+                                ? <OctagonX className="w-4 h-4 text-danger" role="img" aria-label={t("Inställd")} />
+                                : leg.deviations?.length > 0 && <AlertTriangle className="w-4 h-4 text-highlight" role="img" aria-label={t("Störning")} />}
                             </span>
                           ))}
                         </span>
