@@ -1,6 +1,6 @@
-import { Component, useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
+import { Component, useState, useEffect, useCallback, useRef, useId, lazy, Suspense } from "react";
 import "@/App.css";
-import axios from "axios";
+import { get } from "@/lib/api";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import "leaflet/dist/leaflet.css";
@@ -40,7 +40,6 @@ import {
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "/_/backend"; // same domain on Vercel; .env.development points elsewhere
 const API = `${BACKEND_URL}/api`;
-axios.defaults.timeout = 20000;
 
 // Storage can be full or blocked (some private modes): losing a saved item must not crash the page
 const saveLocal = (key, value) => {
@@ -153,7 +152,7 @@ const useVehicles = (requests) => {
       if (!document.hidden) {
         busy = true;
         const res = await Promise.all(reqs.map((params) =>
-          params ? axios.get(`${API}/vehicle`, { params, paramsSerializer: { indexes: null } }).then(({ data }) => (data.vehicle && data.now
+          params ? get(`${API}/vehicle`, { params }).then(({ data }) => (data.vehicle && data.now
             // `skew`: server clock minus this device's, so the map times the vehicle's report by the server's clock
             ? { ...data, vehicle: { ...data.vehicle, skew: data.now - Date.now() / 1000 } } : data)).catch(() => null) : null));
         busy = false;
@@ -194,7 +193,7 @@ const useLineVehicles = (lineId, cachedOnly) => {
     let shapes = {};
     const load = () => {
       if (document.hidden) return;
-      axios.get(`${API}/lines/${lineId}/vehicles?${new URLSearchParams([...Object.keys(shapes).map((id) => ["have", id]), ...(cachedOnly ? [["cached_only", "true"]] : [])])}`)
+      get(`${API}/lines/${lineId}/vehicles?${new URLSearchParams([...Object.keys(shapes).map((id) => ["have", id]), ...(cachedOnly ? [["cached_only", "true"]] : [])])}`)
         .then((r) => {
           if (stale) return;
           shapes = { ...shapes, ...r.data.shapes };
@@ -308,30 +307,34 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
   const cancelled = isCancelled(departure);
   const canShow = Boolean(departure.stop_point_id) && !cancelled;
   const alertLabel = t(isAlerted ? "Ta bort bevakning för linje {0} mot {1}" : "Bevaka avgång för linje {0} mot {1}", departure.line, departure.destination);
+  const timeId = useId();
+  const toggle = () => setShowVehicle((v) => !v);
+  // the map toggle is a real button beside the alert button, never around it (no nested controls); spans, since a button holds phrasing content only
+  const Main = canShow ? "button" : "div";
   return (
     <div
       className={`departure-row flex flex-wrap items-center gap-2 sm:gap-4 p-[min(0.75rem,3vw)] sm:p-4 border-b border-border ${canShow ? "cursor-pointer" : ""}`}
       data-testid="departure-board-row"
-      // the whole card opens the map; the buttons keep their own job, and the map keeps its clicks.
-      onClick={(e) => { if (canShow && !e.target.closest("button, [data-vehicle-map]")) setShowVehicle((v) => !v); }}
-      {...(canShow && {
-        role: "button",
-        tabIndex: 0,
-        "aria-expanded": showVehicle,
-        onKeyDown: (e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setShowVehicle((v) => !v); } },
-      })}
+      // a click anywhere on the card opens the map too; the buttons keep their own job, and the map keeps its clicks
+      onClick={(e) => { if (canShow && !e.target.closest("button, [data-vehicle-map]")) toggle(); }}
     >
-      <LineBadge line={departure.line} mode={departure.transport_mode} tone={toneOf(departure)} />
-      <div className="flex-1 min-w-[6rem]">
-        <div className="flex items-center gap-2">
-          <span lang="sv" className="min-w-0 text-foreground font-medium break-words">{departure.destination}</span>
-          {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
-        </div>
-        {cancelled && <p className="text-xs font-bold text-danger mt-0.5">{t("Inställd")}</p>}
-        {hasDeviation && !/^inställd\.?$/i.test(departure.deviations[0]) && (
-          <p className="text-xs text-highlight line-clamp-2 mt-0.5">{departure.deviations[0]}</p>
-        )}
-      </div>
+      <Main
+        className="flex flex-1 min-w-[9.5rem] items-center gap-2 sm:gap-4 text-left rounded"
+        {...(canShow && { type: "button", onClick: toggle, "aria-expanded": showVehicle, "aria-describedby": timeId })}
+      >
+        <LineBadge line={departure.line} mode={departure.transport_mode} tone={toneOf(departure)} />
+        {" " /* "41 Märsta", not "41Märsta", in the button's name; flex ignores it */}
+        <span className="block flex-1 min-w-0">
+          <span className="flex items-center gap-2">
+            <span lang="sv" className="min-w-0 text-foreground font-medium break-words">{departure.destination}</span>
+            {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
+          </span>
+          {cancelled && <span className="block text-xs font-bold text-danger mt-0.5">{t("Inställd")}</span>}
+          {hasDeviation && !/^inställd\.?$/i.test(departure.deviations[0]) && (
+            <span className="block text-xs text-highlight line-clamp-2 mt-0.5">{departure.deviations[0]}</span>
+          )}
+        </span>
+      </Main>
       <div className="ml-auto flex items-center gap-1 sm:gap-3">
         {onToggleAlert && !cancelled && (
           <button
@@ -345,7 +348,7 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
             {isAlerted ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
           </button>
         )}
-        <span className={`time-display min-w-[6ch] text-right text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
+        <span id={timeId} className={`time-display min-w-[6ch] text-right text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
           {shownTime(departure)}
         </span>
       </div>
@@ -601,7 +604,7 @@ const LinePanel = ({ line, onClose }) => {
     let gotInfo = false;
     const load = () => {
       if (document.hidden || gotInfo) return;
-      axios.get(`${API}/lines/${line.id}`)
+      get(`${API}/lines/${line.id}`)
         .then((r) => { if (!stale) { gotInfo = true; setInfo(r.data); } })
         .catch(() => { if (!stale) setInfo(false); });
     };
@@ -678,7 +681,7 @@ const useStopSearch = (query, recents) => {
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const r = await axios.get(`${API}/stops/search`, { params: { q: query }, signal: abort.signal });
+        const r = await get(`${API}/stops/search`, { params: { q: query }, signal: abort.signal });
         if (!abort.signal.aborted) setState({ query, results: r.data, error: false });
       } catch (e) {
         if (!abort.signal.aborted) setState({ query, results: [], error: true });
@@ -721,7 +724,7 @@ const useCommuterClock = (routes) => {
       due.forEach(async (r) => {
         const title = `${r.from.name} → ${r.to.name}`;
         try {
-          const { data } = await axios.get(`${API}/trips`, { params: { origin_id: r.from.global_id || r.from.id, dest_id: r.to.global_id || r.to.id } });
+          const { data } = await get(`${API}/trips`, { params: { origin_id: r.from.global_id || r.from.id, dest_id: r.to.global_id || r.to.id } });
           const trip = data.trips?.[0];
           const leg = trip?.legs.find((l) => l.line);
           notify(title, !trip ? t("Inga resor hittades")
@@ -780,7 +783,7 @@ const useNotifications = () => {
       drop([]);
       [...new Set(alerts.map((a) => a.stopId))].forEach(async (stopId) => {
         try {
-          const { data } = await axios.get(`${API}/departures/${stopId}`);
+          const { data } = await get(`${API}/departures/${stopId}`);
           const due = dueAlerts(alerts, stopId, data.departures || [], seen.current);
           due.forEach((dep) => {
             const title = t("Linje {0} → {1}", dep.line, dep.destination);
@@ -862,7 +865,7 @@ const Home = () => {
     setLineHits([]);
     if (!LINE_QUERY.test(searchQuery.trim())) return;
     const abort = new AbortController();
-    axios.get(`${API}/lines/search`, { params: { q: searchQuery.trim() }, signal: abort.signal })
+    get(`${API}/lines/search`, { params: { q: searchQuery.trim() }, signal: abort.signal })
       .then((r) => setLineHits(r.data))
       .catch(() => {}); // shortcut: a failed line search just shows no lines; stops still work
     return () => abort.abort();
@@ -903,7 +906,7 @@ const Home = () => {
     let stop = null;
     try { stop = JSON.parse(localStorage.getItem("sl-last-station")); } catch { /* ignore */ }
     if (stop) { setSelectedStop(stop); return; }
-    axios.get(`${API}/stops/search`, { params: { q: "T-Centralen" } })
+    get(`${API}/stops/search`, { params: { q: "T-Centralen" } })
       .then((r) => {
         const found = r.data?.find((s) => /t[- ]centralen/i.test(s.name));
         if (found) setSelectedStop((prev) => prev || found);
@@ -917,7 +920,7 @@ const Home = () => {
     navigator.permissions?.query({ name: "geolocation" }).then((p) => p.state === "granted" && navigator.geolocation.getCurrentPosition(
       async ({ coords }) => {
         try {
-          const r = await axios.get(`${API}/nearby`, { params: { lat: coords.latitude, lon: coords.longitude, radius: 1000 } });
+          const r = await get(`${API}/nearby`, { params: { lat: coords.latitude, lon: coords.longitude, radius: 1000 } });
           const near = closestStation(r.data.stops || []);
           if (near && !stopPicked.current) setSelectedStop(near);
         } catch { /* keep the restored station */ }
@@ -944,7 +947,7 @@ const Home = () => {
     let mounted = true;
     const load = async () => {
       try {
-        const { data } = await axios.get(`${API}/departures/${stopId}`);
+        const { data } = await get(`${API}/departures/${stopId}`);
         if (!mounted) return;
         const deps = data.departures || [];
         setBoard({ stopId, departures: deps, error: false, updatedAt: Date.now() });
@@ -1047,7 +1050,7 @@ const Home = () => {
           const { latitude, longitude } = position.coords;
           setUserLocation({ lat: latitude, lon: longitude });
           
-          const response = await axios.get(`${API}/nearby`, {
+          const response = await get(`${API}/nearby`, {
             params: { lat: latitude, lon: longitude, radius: 1000 },
           });
           
@@ -1116,7 +1119,7 @@ const Home = () => {
       if (tripTimeType) params.time_type = tripTimeType;
       if (tripTransportModes.length > 0) params.transport_modes = tripTransportModes.join(",");
       
-      const response = await axios.get(`${API}/trips`, { params });
+      const response = await get(`${API}/trips`, { params });
       setTrips(response.data.trips);
       addRoute(from, to);
       if (response.data.trips.length === 0) toast.info(t("Inga resor hittades"));
@@ -1143,7 +1146,8 @@ const Home = () => {
       {/* Main Content */}
       <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-3 sm:py-8">
         <section className="relative z-20 mb-4 sm:mb-6">
-          <div className="flex items-center gap-3">
+          {/* wraps so the controls stay on screen at large text sizes (WCAG 1.4.4) */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
               <Bus className="h-5 w-5 sm:h-6 sm:w-6" />
             </span>
@@ -1189,7 +1193,7 @@ const Home = () => {
         </section>
 
         <Tabs value={activeTab} onValueChange={openTab} className="w-full">
-          <TabsList className="app-tabs flex w-full h-auto justify-start rounded-none bg-transparent border-b border-border p-0 mb-4 sm:mb-6">
+          <TabsList className="app-tabs flex flex-wrap w-full h-auto justify-start rounded-none bg-transparent border-b border-border p-0 mb-4 sm:mb-6">
             {[
               ["departures", t("Avgångar"), Clock],
               ["planner", t("Reseplanerare"), Navigation],
@@ -1340,7 +1344,8 @@ const Home = () => {
             {selectedLine && <LinePanel line={selectedLine} onClose={() => setSelectedLine(null)} />}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 lg:gap-6">
               {/* Favorites: a scrolling strip on phones so departures stay near the top */}
-              <div className={`min-w-0 lg:bg-card lg:border lg:border-border lg:rounded-xl lg:shadow-sm lg:p-6 ${quickStops.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
+              {/* desktop: hugs its content and stays in reach beside the long board, instead of stretching to its height */}
+              <div className={`min-w-0 lg:self-start lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto lg:bg-card lg:border lg:border-border lg:rounded-xl lg:shadow-sm lg:p-6 ${quickStops.every((f) => f.id === selectedStop?.id) ? "hidden lg:block" : ""}`}>
                 <h2 className="sr-only lg:not-sr-only font-display text-lg font-bold text-foreground lg:mb-4 lg:flex items-center gap-2">
                   <Star className="hidden lg:block w-5 h-5 text-highlight" aria-hidden="true" />
                   {t("Favoriter")}

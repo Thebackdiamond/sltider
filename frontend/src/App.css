@@ -47,7 +47,7 @@ main :is(h2, h3) {
 
 /* Departure row hover */
 .departure-row {
-    @apply transition-all duration-200 ease-in-out;
+    @apply transition-colors duration-200 ease-in-out;
 }
 
 .departure-row:hover {
@@ -125,7 +125,7 @@ main :is(h2, h3) {
 
 /* Favorite button */
 .favorite-btn {
-    @apply transition-all duration-200;
+    @apply transition-[color,transform] duration-200;
 }
 
 .favorite-btn:hover {
