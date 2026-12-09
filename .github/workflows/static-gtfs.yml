@@ -2,7 +2,8 @@ name: Static GTFS copy
 
 # Trafiklab allows about 2 downloads of SL's timetable a day, but every backend instance needs it (line vehicles and
 # their road shapes). This fetches it twice a day and publishes only the three files the backend reads as the release
-# asset static-gtfs/sl-static.zip; the backend's STATIC_GTFS_URL points at it.
+# asset static-gtfs/sl-static.zip; the backend's STATIC_GTFS_URL points at it. stop_times.txt is too big to ship as is,
+# so it becomes stop-index.json.gz: each stop's departures for the next 7 days (backend/tools/build_stop_index.py).
 on:
   schedule:
     - cron: "40 2,14 * * *"  # 02:40 and 14:40 UTC
@@ -15,6 +16,7 @@ jobs:
   copy:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Download from Trafiklab
         env:
           KEY: ${{ secrets.TRAFIKLAB_STATIC_KEY }}
@@ -23,10 +25,12 @@ jobs:
         run: |
           unzip -q sl.zip routes.txt trips.txt shapes.txt -d slim
           (cd slim && zip -q -9 ../sl-static.zip routes.txt trips.txt shapes.txt)
+      - name: Build the per-stop timetable
+        run: python3 backend/tools/build_stop_index.py sl.zip stop-index.json.gz
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view static-gtfs >/dev/null 2>&1 || gh release create static-gtfs --title "Static GTFS copy" --notes "Refreshed twice a day by .github/workflows/static-gtfs.yml"
-          gh release upload static-gtfs sl-static.zip --clobber
+          gh release upload static-gtfs sl-static.zip stop-index.json.gz --clobber

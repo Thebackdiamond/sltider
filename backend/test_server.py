@@ -633,3 +633,27 @@ def test_line_vehicles_are_placed_once_per_realtime_refresh(monkeypatch):
     server._realtime_cache.update(timestamp=now, data=feed())  # the feed refreshed
     asyncio.run(server.line_vehicles(925, have=[]))
     assert len(placed) == 2
+
+
+def test_stop_index_from_gtfs():
+    import io, zipfile
+    from datetime import date
+    from tools import build_stop_index
+
+    files = {
+        "stops.txt": "stop_id,parent_station\nA1,A\nA2,A\nB1,\n",
+        "routes.txt": "route_id,route_short_name\nr4,4\n",
+        "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
+                        "wk,1,1,1,1,1,0,0,20260101,20261231\n",
+        "calendar_dates.txt": "service_id,date,exception_type\nwk,20261209,2\nsat,20261212,1\n",
+        "trips.txt": "route_id,service_id,trip_id,trip_headsign\nr4,wk,t1,Radiohuset\nr4,sat,t2,Gullmarsplan\nr4,old,t3,X\n",
+        "stop_times.txt": "trip_id,departure_time,stop_id,pickup_type,stop_headsign\n"
+                          "t1,7:05:00,A1,,\nt1,07:10:00,B1,1,\nt2,25:10:00,A2,,Slussen\nt3,08:00:00,A1,,\n",
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    index = build_stop_index.build(zipfile.ZipFile(buf), date(2026, 12, 9), days=7)  # a Wednesday
+    assert index["stops"] == {"A": [["07:05", "4", "Radiohuset", 0], ["25:10", "4", "Slussen", 1]]}  # B1: no pickup
+    assert index["dates"] == [["20261210", "20261211", "20261214", "20261215"], ["20261212"]]  # 9th removed
