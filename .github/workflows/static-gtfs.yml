@@ -18,7 +18,7 @@ jobs:
       - name: Download from Trafiklab
         env:
           KEY: ${{ secrets.TRAFIKLAB_STATIC_KEY }}
-        run: curl -fsS --retry 2 -o sl.zip "https://opendata.samtrafiken.se/gtfs/sl/sl.zip?key=$KEY"
+        run: curl -fsS --compressed --retry 2 -o sl.zip "https://opendata.samtrafiken.se/gtfs/sl/sl.zip?key=$KEY"
       - name: Keep routes, trips and shapes
         run: |
           unzip -q sl.zip routes.txt trips.txt shapes.txt -d slim
