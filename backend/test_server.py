@@ -551,3 +551,12 @@ def test_line_info_survives_a_failed_disruptions_fetch(monkeypatch):
     monkeypatch.setattr(server, "_client", Busy())
     answer = asyncio.run(server.line_info(3))
     assert answer["deviations"] is None and answer["line"] == "3"
+
+
+def test_backend_answers_with_and_without_the_vercel_prefix():
+    from fastapi.testclient import TestClient
+
+    client = TestClient(server.app)  # Vercel passes /_/backend on; local development does not
+    assert client.get("/_/backend/api/stops/search", params={"q": "x"}).status_code == 422  # routed: q is too short
+    assert client.get("/api/stops/search", params={"q": "x"}).status_code == 422
+    assert client.get("/_/backend/nope").status_code == 404
