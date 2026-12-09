@@ -20,3 +20,25 @@ test("on rail it follows the track ahead, and stops at its end", () => {
   // a track that starts far from the vehicle is not used
   expect(north(drift(v, 1010, [[59.31, 18.0], [59.32, 18.0]], 0))).toBeCloseTo(100, 0);
 });
+
+test("without a speed it reaches the next stop at its expected time, and waits there", () => {
+  const track = [[59.3, 18.0], [59.3 + 100 / 111320, 18.0], [59.3 + 300 / 111320, 18.0]];
+  const route = [
+    { lat: 59.29, lon: 18.0, passed: true, time: 900 },
+    { lat: 59.3 + 100 / 111320, lon: 18.0, passed: false, time: 1020 }, // 100 m ahead, 20 s after the report
+    { lat: 59.3 + 300 / 111320, lon: 18.0, passed: false, time: 1100 },
+  ];
+  const m = { ...v, speed: -0.3, route };
+  expect(north(drift(m, 1010, track, 0))).toBeCloseTo(50, 0);
+  expect(north(drift(m, 1060, track, 0))).toBeCloseTo(100, 0);
+  expect(drift({ ...m, route: [] }, 1010, track, 0)).toEqual([v.lat, v.lon]); // no stop ahead: stay put
+  expect(drift(m, 1010, null, 0)).toEqual([v.lat, v.lon]); // no track: stay put
+});
+
+test("a road that loops back past the stop does not count the far pass", () => {
+  const m = 1 / 111320, e = 1 / (111320 * Math.cos((59.3 * Math.PI) / 180));
+  // 100 m north, 2 km east and back, ending 2 m from the stop; the way out passes it 20 m off
+  const road = [[59.3, 18.0], [59.3 + 100 * m, 18.0], [59.3 + 100 * m, 18.0 + 2000 * e], [59.3 + 120 * m, 18.0 + 2000 * e], [59.3 + 120 * m, 18.0 + 2 * e]];
+  const route = [{ lat: 59.3 + 120 * m, lon: 18.0, passed: false, time: 1020 }];
+  expect(north(drift({ ...v, speed: -0.3, route }, 1020, road, 0))).toBeCloseTo(100, 0);
+});

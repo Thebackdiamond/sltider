@@ -19,12 +19,35 @@ const along = (path, d) => {
   return path[path.length - 1];
 };
 
-// Where a vehicle reported as `v` ({ lat, lon, speed in m/s, timestamp in s }) likely is at `now` (s): along `path`
-// (the rail track ahead of it) when that starts at the vehicle, else straight on along `bearing` (degrees).
+// The next stop the vehicle has yet to reach (`route` rows with `time`), as metres along `path` (to the path point
+// nearest it) and seconds from the report
+const toNext = (v, path) => {
+  const next = (v.route || []).find((p) => !p.passed && p.time > v.timestamp);
+  if (!next) return null;
+  // only as far along as the stop can be: a road that loops back can pass closer to it on the way back
+  const reach = 3 * metres(path[0], [next.lat, next.lon]) + 300;
+  let best = Infinity, at = 0, run = 0;
+  for (let i = 0; i < path.length && run <= reach; i++) {
+    const gap = metres(path[i], [next.lat, next.lon]);
+    if (gap < best) [best, at] = [gap, run];
+    if (i < path.length - 1) run += metres(path[i], path[i + 1]);
+  }
+  return { d: at, secs: next.time - v.timestamp };
+};
+
+// Where a vehicle reported as `v` ({ lat, lon, speed in m/s, timestamp in s, route }) likely is at `now` (s): along `path`
+// (the track or road ahead of it) when that starts at the vehicle, else straight on along `bearing` (degrees).
+// Without a speed (the metro reports -0.3) it moves along the path so as to reach the next stop at its expected time.
 export const drift = (v, now, path, bearing) => {
-  const d = (v.speed || 0) * Math.min(Math.max(now - (v.timestamp || now), 0), CAP);
+  const dt = Math.max(now - (v.timestamp || now), 0);
+  const onPath = path?.length > 1 && metres([v.lat, v.lon], path[0]) < NEAR;
+  if (!(v.speed >= 0)) {
+    const next = onPath && toNext(v, path);
+    return next ? along(path, next.d * Math.min(dt / next.secs, 1)) : [v.lat, v.lon];
+  }
+  const d = v.speed * Math.min(dt, CAP);
   if (d < 1) return [v.lat, v.lon];
-  if (path?.length > 1 && metres([v.lat, v.lon], path[0]) < NEAR) return along(path, d);
+  if (onPath) return along(path, d);
   const r = (bearing * Math.PI) / 180;
   return [v.lat + (d * Math.cos(r)) / M, v.lon + (d * Math.sin(r)) / (M * Math.cos((v.lat * Math.PI) / 180))];
 };

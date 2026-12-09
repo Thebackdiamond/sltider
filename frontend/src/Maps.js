@@ -80,7 +80,7 @@ const useDriftedPosition = (vehicle) => {
     tick();
     const id = setInterval(tick, STILL ? 1000 : 200);
     return () => clearInterval(id);
-  }, [vehicle.lat, vehicle.lon, vehicle.timestamp, vehicle.ahead, vehicle.skew]);
+  }, [vehicle.lat, vehicle.lon, vehicle.timestamp, vehicle.ahead, vehicle.skew, vehicle.route]);
   return pos;
 };
 
@@ -263,7 +263,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
       ))}
       {mine && (
         <CircleMarker center={mine} radius={8} className="stop-dot stop-dot-end">
-          <Tooltip permanent direction="bottom" offset={[0, 8]} className="map-label">{stop.name}</Tooltip>
+          <Tooltip permanent direction="auto" className="map-label">{stop.name}</Tooltip>
         </CircleMarker>
       )}
       {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} onSelect={() => setSelId(selId === v.id ? null : v.id)} />)}

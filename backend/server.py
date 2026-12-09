@@ -984,10 +984,10 @@ async def _load_realtime():
         raise HTTPException(status_code=502, detail="Realtime feed error")
     updates, vehicles = (_parse_feed(r.content) for r in responses)
     stops = {}  # GTFS stop id -> [(unix time, trip id)]
-    routes = {}  # trip id -> [(GTFS stop id, unix time)] in order; the feed keeps stops the trip has already passed
+    routes = {}  # trip id -> [(GTFS stop id, unix time, arrival or else that time)] in order; the feed keeps stops the trip has already passed
     for e in updates.entity:
         routes[e.trip_update.trip.trip_id] = [
-            (u.stop_id, u.departure.time or u.arrival.time) for u in e.trip_update.stop_time_update
+            (u.stop_id, u.departure.time or u.arrival.time, u.arrival.time or u.departure.time) for u in e.trip_update.stop_time_update
         ]
         for u in e.trip_update.stop_time_update:
             for ts in {u.arrival.time, u.departure.time} - {0}:
@@ -1107,9 +1107,9 @@ def trip_path(static, line, mode, trip, todo, here):
 
 
 def trip_route(realtime, places, trip, now):
-    """The whole line of a trip, as [{name, lat, lon, passed}]. Stops we have no coordinates for are skipped.
-    `passed`: the trip left that stop more than a minute ago."""
-    rows = [{**places[s], "passed": bool(ts and ts <= now - 60)} for s, ts in realtime["routes"].get(trip, []) if s in places]
+    """The whole line of a trip, as [{name, lat, lon, passed, time}]. Stops we have no coordinates for are skipped.
+    `passed`: the trip left that stop more than a minute ago. `time`: expected to arrive there (unix s, 0 when unknown)."""
+    rows = [{**places[s], "passed": bool(ts and ts <= now - 60), "time": (arr or [ts])[0]} for s, ts, *arr in realtime["routes"].get(trip, []) if s in places]
     last = max((i for i, r in enumerate(rows) if r["passed"]), default=-1)
     for i in range(last):  # a stop without a time between two passed stops is behind us too
         rows[i]["passed"] = True
