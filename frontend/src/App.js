@@ -1803,6 +1803,18 @@ const Home = () => {
         </Tabs>
       </main>
 
+      <footer className="max-w-screen-xl mx-auto px-[min(1rem,4vw)] pb-8 text-sm text-muted-foreground">
+        <details>
+          <summary className="cursor-pointer py-2">{t("Om appen")}</summary>
+          <div className="mt-2 space-y-2 max-w-prose">
+            <p>{t("SL Sök visar avgångar, planerar resor och hittar hållplatser nära dig i Stockholms kollektivtrafik, med fordonens positioner live på kartan.")}</p>
+            <p>{t("Trafikdata kommer från Trafiklabs öppna API:er (öppen data från SL). Kartor © OpenStreetMaps bidragsgivare.")}</p>
+            <p>{t("Det här är ett fristående hobbyprojekt och har ingen koppling till SL eller Region Stockholm. Tiderna kan avvika; kontrollera med SL vid behov.")}</p>
+            <p>{t("Favoriter och sparade resor sparas bara i din webbläsare.")}</p>
+          </div>
+        </details>
+      </footer>
+
       <Toaster position="bottom-right" theme={light ? "light" : "dark"} />
     </div>
   );

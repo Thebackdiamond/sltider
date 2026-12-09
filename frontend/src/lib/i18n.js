@@ -138,6 +138,11 @@ const EN = {
   "Sparade och senaste resor": "Saved and recent journeys",
   "Spara resan {0}": "Save journey {0}",
   "Ta bort sparad resa {0}": "Remove saved journey {0}",
+  "Om appen": "About",
+  "SL Sök visar avgångar, planerar resor och hittar hållplatser nära dig i Stockholms kollektivtrafik, med fordonens positioner live på kartan.": "SL Search shows departures, plans journeys and finds stops near you in Stockholm's public transport, with live vehicle positions on the map.",
+  "Trafikdata kommer från Trafiklabs öppna API:er (öppen data från SL). Kartor © OpenStreetMaps bidragsgivare.": "Transit data comes from Trafiklab's open APIs (open data from SL). Maps © OpenStreetMap contributors.",
+  "Det här är ett fristående hobbyprojekt och har ingen koppling till SL eller Region Stockholm. Tiderna kan avvika; kontrollera med SL vid behov.": "This is an independent hobby project and has nothing to do with SL or Region Stockholm. Times may differ; check with SL when it matters.",
+  "Favoriter och sparade resor sparas bara i din webbläsare.": "Favorites and saved journeys are stored only in your browser.",
 };
 
 const saved = (() => { try { return localStorage.getItem("sl-lang"); } catch { return null; } })();
