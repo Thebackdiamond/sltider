@@ -100,6 +100,7 @@ class Departure(BaseModel):
     deviations: Optional[List[str]] = None
     stop_point_id: Optional[int] = None  # for /vehicle
     line_group: Optional[str] = None  # SL's own grouping, e.g. "Blåbuss", "Tvärbanan"
+    line_id: Optional[int] = None  # for /lines/{id}/vehicles
 
 
 class DeparturesResponse(BaseModel):
@@ -583,6 +584,7 @@ async def _fetch_departures(site_id: str, forecast: int):
                     state=dep.get("state"),
                     stop_point_id=(dep.get("stop_point") or {}).get("id"),
                     line_group=line_info.get("group_of_lines"),
+                    line_id=line_info.get("id"),
                     deviations=[d.get("message", "") for d in dep.get("deviations", [])]
                     if dep.get("deviations")
                     else None,
@@ -1157,7 +1159,7 @@ async def vehicle_position(
         vehicle = realtime["positions"].get(trip) if trip else None
         # a vehicle that stopped reporting is not "live"
         if vehicle and time.time() - vehicle["timestamp"] <= 180:
-            return answer(vehicle, route, first)
+            return answer({**vehicle, "trip": trip}, route, first)  # `trip`: the same vehicle in /lines/{id}/vehicles
     return answer(None, route, first)
 
 
@@ -1244,14 +1246,17 @@ async def _load_trip_lines():
 
 
 @api_router.get("/lines/{line_id}/vehicles")
-async def line_vehicles(line_id: int, have: List[str] = Query([], description="Shape ids the client already has")):
+async def line_vehicles(line_id: int, have: List[str] = Query([], description="Shape ids the client already has"), cached_only: bool = False):
     """Every reporting vehicle of a line, each with its trip's stops and road shape id. Rail on its OSM track has no shape
-    (the track comes with /lines/{id}). `shapes` holds each shape once, except those in `have`: they rarely change."""
+    (the track comes with /lines/{id}). `shapes` holds each shape once, except those in `have`: they rarely change.
+    `cached_only`: no vehicles rather than start the timetable download (the departure map: each tap must not spend the ~2 a day)."""
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
     if not (os.environ.get("TRAFIKLAB_RT_KEY") and os.environ.get("TRAFIKLAB_STATIC_KEY")):
         return {"configured": False, "vehicles": []}
+    if cached_only and not _trip_lines_cache["data"]:
+        return {"configured": True, "vehicles": [], "shapes": {}, "now": time.time()}
     realtime, static, all_gids = await asyncio.gather(
         cached(_realtime_cache, _realtime_lock, RT_TTL, _load_realtime),
         cached(_trip_lines_cache, _trip_lines_lock, STATIC_TTL, _load_trip_lines),

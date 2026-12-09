@@ -532,6 +532,8 @@ def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
     assert answer["vehicles"][0]["shape"] == "s" and len(answer["shapes"]["s"]) == 2  # its road
     again = asyncio.run(server.line_vehicles(924, have=["s"]))
     assert again["vehicles"][0]["shape"] == "s" and again["shapes"] == {}  # the client has it already
+    server._trip_lines_cache.update(timestamp=None, data=None)
+    assert asyncio.run(server.line_vehicles(924, have=[], cached_only=True))["vehicles"] == []  # never starts the download
 
 
 def test_failed_static_download_is_not_retried_for_an_hour(monkeypatch):

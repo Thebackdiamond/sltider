@@ -183,6 +183,33 @@ const useVehicles = (requests) => {
 
 const VehicleNote = ({ children }) => <p className="text-xs text-muted-foreground py-2" role="status">{children}</p>;
 
+// Every live vehicle of a line (by SL line id), every 15 s while the page is visible; null while loading, false on error.
+// `shapes` gathers the road shapes so far: the server leaves out the ones named in `have`. `cachedOnly`: see the backend.
+const useLineVehicles = (lineId, cachedOnly) => {
+  const [live, setLive] = useState(null);
+  useEffect(() => {
+    setLive(null);
+    if (lineId == null) return;
+    let stale = false;
+    let shapes = {};
+    const load = () => {
+      if (document.hidden) return;
+      axios.get(`${API}/lines/${lineId}/vehicles?${new URLSearchParams([...Object.keys(shapes).map((id) => ["have", id]), ...(cachedOnly ? [["cached_only", "true"]] : [])])}`)
+        .then((r) => {
+          if (stale) return;
+          shapes = { ...shapes, ...r.data.shapes };
+          const skew = r.data.now - Date.now() / 1000; // server clock minus this device's, as in useVehicles
+          setLive({ ...r.data, shapes, vehicles: (r.data.vehicles || []).map((v) => ({ ...v, skew })) });
+        })
+        .catch(() => { if (!stale) setLive((prev) => prev || false); }); // keep the last positions on a failed refresh
+    };
+    load();
+    const timer = setInterval(load, 15000);
+    return () => { stale = true; clearInterval(timer); };
+  }, [lineId, cachedOnly]);
+  return live;
+};
+
 // Where the vehicle of one departure is right now
 // the colour class of a line: metro lines have their own, the rest follow the mode
 const toneOf = (d) => {
@@ -209,6 +236,12 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     ...answers[i].vehicle, id: d.scheduled || d.expected, label: shownTime(d), line: d.line, tone: toneOf(d), route: line(answers[i]), path: answers[i].path, ahead: answers[i].ahead_path,
   }).filter(Boolean);
   const own = answers[0];
+  // the rest of the line (other direction, further off), unlabelled; rail runs on the same track both ways
+  const live = useLineVehicles(departure.line_id, true);
+  const shown = new Set(marks.map((m) => m.trip));
+  marks.push(...(live?.vehicles || []).filter((v) => !shown.has(v.id)).map((v) => ({
+    ...v, line: departure.line, tone: toneOf(departure), path: live.shapes?.[v.shape] || (departure.transport_mode !== "BUS" ? own?.path : null), ahead: v.ahead_path,
+  })));
   const route = line(own);
   if (!loaded) return <VehicleNote>{t("Letar efter fordonet...")}</VehicleNote>;
   if (!configured) return <VehicleNote>{t("Livepositioner är inte aktiverade.")}</VehicleNote>;
@@ -218,7 +251,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
     <div className="pt-2">
       <div className="h-56 rounded overflow-hidden">
         <MapBox label={t("Karta över linje {0} mot {1}", departure.line, departure.destination)}>
-          <VehicleMap vehicles={marks} route={route} path={own?.path} aheadPath={own?.ahead_path} tone={toneOf(departure)} stop={own?.stop ? { ...stop, ...own.stop } : stop} />
+          <VehicleMap vehicles={marks} picked={own?.vehicle ? marks[0].id : undefined} route={route} path={own?.path} aheadPath={own?.ahead_path} tone={toneOf(departure)} stop={own?.stop ? { ...stop, ...own.stop } : stop} />
         </MapBox>
       </div>
       {route && (
@@ -230,7 +263,7 @@ const VehicleBox = ({ departure, siblings, stop }) => {
         </details>
       )}
       <VehicleNote>
-        {marks.length ? t("Fordon på väg mot hållplatsen, med tid kvar. Tryck på ett för att se dess linje. ") : t("Fordonets position hittades inte. ")}
+        {marks.length ? t("Linjens fordon, de mot hållplatsen med tid kvar. Tryck på ett för att se dess linje. ") : t("Fordonets position hittades inte. ")}
         {route && t("Hela linjen visas, den körda delen blekt. ")}{t("Uppdateras var 15:e sekund.")}
       </VehicleNote>
     </div>
@@ -543,7 +576,7 @@ const MapBox = ({ label, children }) => (
 const LINE_QUERY = /^\d{1,3}[a-z]?$/i; // what a line number looks like: 4, 14, 42X
 const LinePanel = ({ line, onClose }) => {
   const [info, setInfo] = useState(null); // line, disruptions and track; null while loading, false on error
-  const [live, setLive] = useState(null); // live vehicles; null while loading, false on error
+  const live = useLineVehicles(line.id);
   const [openDev, setOpenDev] = useState(null); // the disruption whose details are shown
   const [rolling, setRolling] = useState(true); // the disruption row steps on by itself until the user touches it
   const devRow = useRef(null);
@@ -559,28 +592,18 @@ const LinePanel = ({ line, onClose }) => {
     }, 4000);
     return () => clearInterval(timer);
   }, [rolling, openDev, info]);
-  // vehicles every 15 s while the page is visible; the line info again on each tick until it has loaded once
+  // the line info, again every 15 s (while the page is visible) until it has loaded once
   useEffect(() => {
     setInfo(null);
-    setLive(null);
     setOpenDev(null);
     setRolling(true);
     let stale = false;
     let gotInfo = false;
-    let shapes = {}; // road shapes so far: the server leaves out the ones named in `have`
-    const loadInfo = () => axios.get(`${API}/lines/${line.id}`)
-      .then((r) => { if (!stale) { gotInfo = true; setInfo(r.data); } })
-      .catch(() => { if (!stale) setInfo(false); });
     const load = () => {
-      if (document.hidden) return;
-      if (!gotInfo) loadInfo();
-      axios.get(`${API}/lines/${line.id}/vehicles?${new URLSearchParams(Object.keys(shapes).map((id) => ["have", id]))}`)
-        .then((r) => {
-          if (stale) return;
-          shapes = { ...shapes, ...r.data.shapes };
-          setLive({ ...r.data, shapes });
-        })
-        .catch(() => { if (!stale) setLive((prev) => prev || false); }); // keep the last positions on a failed refresh
+      if (document.hidden || gotInfo) return;
+      axios.get(`${API}/lines/${line.id}`)
+        .then((r) => { if (!stale) { gotInfo = true; setInfo(r.data); } })
+        .catch(() => { if (!stale) setInfo(false); });
     };
     load();
     const timer = setInterval(load, 15000);

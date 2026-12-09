@@ -249,6 +249,7 @@ main :is(h2, h3) {
 /* an open, obtuse chevron (one tip, so it cannot read backwards); CSS, not SVG attributes, so it can use the line's colour */
 .vpin-dir svg { position: absolute; left: 50%; top: 2px; width: 20px; height: 11px; margin-left: -10px; overflow: visible; }
 .vpin-dir path { fill: none; stroke: var(--pin); stroke-width: 3px; stroke-linejoin: round; stroke-linecap: round; }
+.vpin-small { transform: scale(0.7); } /* the line's other vehicles, beside the picked one */
 .vpin-on { box-shadow: 0 0 0 3px hsl(222 47% 12%), 0 2px 10px rgb(0 0 0 / 0.5); transform: scale(1.12); }
 .vpin-bus { --pin: hsl(var(--bus-fill)); }
 .vpin-metro, .vpin-metro-blue { --pin: hsl(var(--metro-fill)); }

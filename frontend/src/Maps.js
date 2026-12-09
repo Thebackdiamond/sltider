@@ -43,11 +43,11 @@ const heading = (v) => {
 
 // A live vehicle. With a line (the departure map): a pin in the colour of the line, its number inside and an arrow
 // orbiting it. Without one (the trip map): the plain yellow arrow.
-const vehicleIcon = (v, selected) => {
+const vehicleIcon = (v, selected, small) => {
   const { bearing, line, tone } = v;
   return line
     ? new L.DivIcon({
-        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(line).replace(/[^\w]/g, "")}</div>`,
+        html: `<div class="vpin vpin-${tone}${selected ? " vpin-on" : ""}${small ? " vpin-small" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(line).replace(/[^\w]/g, "")}</div>`,
         iconSize: [34, 34],
         iconAnchor: [17, 17],
         className: "",
@@ -84,10 +84,10 @@ const useDriftedPosition = (vehicle) => {
   return pos;
 };
 
-const Vehicle = ({ vehicle, selected, onSelect }) => {
+const Vehicle = ({ vehicle, selected, small, onSelect }) => {
   const pos = useDriftedPosition(vehicle);
   // the same icon object while nothing on it changes: a new one would rebuild the marker five times a second
-  const icon = useMemo(() => vehicleIcon(vehicle, selected), [heading(vehicle), vehicle.bearing, vehicle.line, vehicle.tone, selected]);
+  const icon = useMemo(() => vehicleIcon(vehicle, selected, small), [heading(vehicle), vehicle.bearing, vehicle.line, vehicle.tone, selected, small]);
   return (
   <Marker
     position={pos}
@@ -226,11 +226,13 @@ export const LineMap = ({ path, stops, mode, tone }) => (
 // line is drawn, faded where the vehicle has already been. Rail follows the real track and buses their road (`path`,
 // `aheadPath`); without one the line is a smooth curve through every stop. Click a vehicle to see its own line. `route`, `path`, `aheadPath` and
 // `tone` are the clicked departure's, for when it has no vehicle on the map.
-// `fitAll`: open on every vehicle (a whole line) instead of the first one and the stop; `lineStops`: the line's stations, shown until a vehicle is picked
-export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll, lineStops }) => {
+// `picked`: the id of the clicked departure's vehicle, highlighted until another is tapped (the others are drawn smaller)
+// `fitAll`: open on every vehicle (a whole line) instead of the picked one and the stop; `lineStops`: the line's stations, shown until a vehicle is picked
+export const VehicleMap = ({ vehicles, picked, route: ownRoute, path: ownPath, aheadPath: ownAhead, tone: ownTone, stop, fitAll, lineStops }) => {
   // the selection follows the departure (`id`), not the list position: the list shrinks as trains leave
   const [selId, setSelId] = useState(null);
-  const cur = vehicles.find((v) => v.id === selId) || (fitAll ? null : vehicles[0]); // a whole line: the feed order changes, so only a tap picks one
+  const first = vehicles.find((v) => v.id === picked);
+  const cur = vehicles.find((v) => v.id === selId) || first; // a whole line: the feed order changes, so only a tap picks one
   const route = cur ? cur.route : ownRoute;
   const tone = cur ? cur.tone : ownTone;
   const xy = (ps) => ps.map((p) => [p.lat, p.lon]);
@@ -240,9 +242,9 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
   // first view: the clicked vehicle and the stop, as close as they fit but no closer than zoom 13.5 (about 2.5 km across on a phone); without a vehicle, the stop and two stops on
   // each side of it (the route stop nearest to the stop, if one is within about 150 m)
   const gap = (p) => Math.hypot(p.lat - stop.lat, (p.lon - stop.lon) * 0.5); // degrees; a degree of longitude is about half as long at 59°N
-  const at = mine && !vehicles[0] ? (route || []).reduce((best, p, i) => (gap(p) < 0.0015 && (best < 0 || gap(p) < gap(route[best])) ? i : best), -1) : -1;
+  const at = mine && !first ? (route || []).reduce((best, p, i) => (gap(p) < 0.0015 && (best < 0 || gap(p) < gap(route[best])) ? i : best), -1) : -1;
   const near = at < 0 ? [] : xy(route.slice(Math.max(0, at - 2), at + 3));
-  const points = fitAll ? vehicles.map((v) => [v.lat, v.lon]) : [vehicles[0] && [vehicles[0].lat, vehicles[0].lon], mine, ...near].filter(Boolean);
+  const points = fitAll ? vehicles.map((v) => [v.lat, v.lon]) : [first && [first.lat, first.lon], mine, ...near].filter(Boolean);
   if (!points.length) points.push(...xy((route || []).slice(0, 4))); // nothing to centre on: the first stops of the line
   return (
     <MapContainer bounds={points} boundsOptions={{ padding: [48, 48], maxZoom: 13.5 }} zoomSnap={0.25} style={{ height: "100%", width: "100%" }} scrollWheelZoom dragging={TOUCH_DRAG}>
@@ -266,7 +268,7 @@ export const VehicleMap = ({ vehicles, route: ownRoute, path: ownPath, aheadPath
           <Tooltip permanent direction="auto" className="map-label">{stop.name}</Tooltip>
         </CircleMarker>
       )}
-      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} onSelect={() => setSelId(selId === v.id ? null : v.id)} />)}
+      {vehicles.map((v) => <Vehicle key={v.id} vehicle={v} selected={v === cur} small={!!cur && v !== cur} onSelect={() => setSelId(selId === v.id ? null : v.id)} />)}
     </MapContainer>
   );
 };
