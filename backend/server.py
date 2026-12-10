@@ -15,6 +15,7 @@ import zipfile
 import json
 import math
 from array import array
+from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 from pydantic import BaseModel, ConfigDict
@@ -465,6 +466,10 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
                     if short_id.startswith("18"):
                         short_id = short_id[2:]
                     short_id = short_id.lstrip("0") or short_id
+                    # an SL global id ends in the site id; stopId can name another stop area (Tcentralen 9004, not 9001).
+                    # Other operators' ids (9021…) do not follow this.
+                    if len(global_id) == 16 and global_id.startswith("9091001") and global_id.isdigit():
+                        short_id = str(int(global_id[-6:]))
                     coords = loc.get("coord", [None, None])
                     match_q = loc.get("matchQuality", 0)
                     locality = props.get("mainLocality") or loc.get("parent", {}).get("name")
@@ -610,14 +615,21 @@ async def _fetch_departures(site_id: str, forecast: int):
 
         departures.sort(key=lambda x: x.expected or x.scheduled or "9999")
 
-        # 30 rows, plus the later ones the board needs to say what to take instead of a cancelled one
+        # 30 rows per mode (buses must not crowd the metro out of its filter), plus the later ones
+        # the board needs to say what to take instead of a cancelled one
+        per_mode = Counter()
+        kept = set()
+        for i, d in enumerate(departures):
+            if per_mode[d.transport_mode] < 30:
+                per_mode[d.transport_mode] += 1
+                kept.add(i)
         way = lambda d: (d.line, d.transport_mode, d.direction_code)
-        gone = {way(d) for d in departures[:30] if is_cancelled(d)}
+        gone = {way(departures[i]) for i in kept if is_cancelled(departures[i])}
 
         return DeparturesResponse(
             site_id=site_id,
             site_name=site_name,
-            departures=departures[:30] + [d for d in departures[30:] if way(d) in gone],
+            departures=[d for i, d in enumerate(departures) if i in kept or way(d) in gone],
         )
 
     except httpx.RequestError as exc:

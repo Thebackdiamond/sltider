@@ -166,6 +166,31 @@ def test_search_does_not_wait_for_a_cold_stop_list(monkeypatch):
     assert "slussen" not in server._search_cache  # a degraded answer is not kept
 
 
+def test_stop_finder_site_id_comes_from_global_id(monkeypatch):
+    async def no_sites():
+        return []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):  # SL's real answers: stopId of "Tcentralen" names area 9004, the site is 9001;
+            # the Arlanda stop has another operator's global id, so its stopId is kept
+            return {"locations": [
+                {"id": "9091001001009001", "name": "Stockholm, Tcentralen", "disassembledName": "Tcentralen",
+                 "properties": {"stopId": "18009004"}, "coord": [59.3, 18.0], "matchQuality": 900},
+                {"id": "9021001057308000", "name": "Sigtuna, Arlanda terminal 5 buss", "disassembledName": "Arlanda terminal 5 buss",
+                 "properties": {"stopId": "18100138"}, "coord": [59.6, 17.9], "matchQuality": 800}]}
+
+    class FakeClient:
+        async def get(self, *a, **k):
+            return FakeResponse()
+
+    monkeypatch.setattr(server, "get_cached_sites", no_sites)
+    monkeypatch.setattr(server, "_client", FakeClient())
+    monkeypatch.setattr(server, "_search_cache", {})
+    assert [r.id for r in asyncio.run(server.search_stops("tcentralen"))] == ["9001", "100138"]
+
+
 def test_search_is_cached_per_query(monkeypatch):
     calls = []
 
@@ -326,6 +351,28 @@ def test_board_keeps_later_runs_of_a_cancelled_line_past_the_cap(monkeypatch):
     assert [d.line for d in board.departures[30:]] == ["19"]
     assert board.departures[30].ahead == 2
     assert board.departures[1].ahead is None  # line without a station list
+
+
+def test_board_caps_each_mode_separately(monkeypatch):
+    def run(minute, mode):
+        return {"line": {"designation": "1", "transport_mode": mode}, "destination": "X", "direction_code": 1,
+                "scheduled": f"2026-01-15T10:{minute:02}:00", "state": "EXPECTED"}
+    runs = [run(m, "BUS") for m in range(40)] + [run(50, "METRO")]
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"departures": runs}
+
+    class FakeClient:
+        async def get(self, *a, **k):
+            return FakeResponse()
+
+    monkeypatch.setattr(server, "_client", FakeClient())
+    board = asyncio.run(server._fetch_departures("1", 60))
+    modes = [d.transport_mode for d in board.departures]
+    assert modes.count("BUS") == 30 and modes[-1] == "METRO"  # buses no longer crowd the metro out
 
 
 def test_board_does_not_wait_for_a_cold_site_list(monkeypatch):

@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useDismiss } from "@/lib/useDismiss";
-import { alertKey, closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts, nextInstead } from "@/lib/departures";
+import { alertKey, closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts, nextInstead, soon } from "@/lib/departures";
 import { t, LANG, switchLang } from "@/lib/i18n";
 import { stopParam, stopFromParam } from "@/lib/url";
 import {
@@ -331,7 +331,6 @@ const DepartureRow = ({ departure, siblings, instead, onToggleAlert, isAlerted, 
   const hasDeviation = departure.deviations && departure.deviations.length > 0;
   const cancelled = isCancelled(departure);
   const { next, short, full } = instead || {};
-  const soon = (d) => shownTime(d).toLowerCase(); // "Nu" in the middle of a phrase
   const canShow = Boolean(departure.stop_point_id) && !cancelled;
   const alertLabel = t(isAlerted ? "Ta bort bevakning för linje {0} mot {1}" : "Bevaka avgång för linje {0} mot {1}", departure.line, departure.destination);
   const timeId = useId();
@@ -380,7 +379,7 @@ const DepartureRow = ({ departure, siblings, instead, onToggleAlert, isAlerted, 
           <span id={timeId} className={`time-display block min-w-[6ch] text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
             {shownTime(departure)}
           </span>
-          {next && !short && <span className="block text-xs text-foreground">{t("nästa {0}", soon(next))}</span>}
+          {next && !short && <span className="block text-sm font-medium text-foreground">{t("Nästa {0}", soon(next))}</span>}
           {full && <span className="block text-xs text-muted-foreground">{t("till {0} {1}", full.destination, soon(full))}</span>}
         </div>
       </div>
@@ -1162,9 +1161,10 @@ const Home = () => {
     }
   };
 
-  // Filtered departures
+  // the backend sends up to 30 per mode; "Alla" shows the next 30 of any mode
+  const allDepartures = departures.slice(0, 30);
   const filteredDepartures = modeFilter === "ALL"
-    ? departures
+    ? allDepartures
     : departures.filter((d) => d.transport_mode === modeFilter);
 
   // opening the nearby tab is the request for nearby stops
@@ -1177,7 +1177,7 @@ const Home = () => {
     <div className="min-h-screen bg-background">
       {/* Main Content */}
       <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-3 sm:py-8">
-        <section className="relative z-20 mb-4 sm:mb-6">
+        <section className="relative z-30 mb-4 sm:mb-6">
           {/* wraps so the controls stay on screen at large text sizes (WCAG 1.4.4) */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
@@ -1444,7 +1444,7 @@ const Home = () => {
                     <div className="flex flex-wrap gap-2" data-testid="transport-mode-filter">
                       {TRANSPORT_MODES.map((mode) => {
                         const isActive = modeFilter === mode.key;
-                        const count = mode.key === "ALL" ? departures.length : departures.filter(d => d.transport_mode === mode.key).length;
+                        const count = mode.key === "ALL" ? allDepartures.length : departures.filter(d => d.transport_mode === mode.key).length;
                         if (mode.key !== "ALL" && count === 0) return null;
                         return (
                           <button

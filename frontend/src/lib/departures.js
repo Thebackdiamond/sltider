@@ -1,4 +1,11 @@
+import { t } from "./i18n";
+
 const DUE = ["Nu", "1 min", "2 min", "3 min"];
+
+// A departure's time in the middle of a phrase: "om 8 min", "kl. 19:16", "nu" (SL's display_time forms)
+export const soon = (d) => /min$/.test(d.display_time) ? t("om {0}", d.display_time)
+  : /^\d/.test(d.display_time) ? t("kl. {0}", d.display_time)
+  : (d.display_time === "Nu" ? t("Nu") : d.display_time).toLowerCase();
 
 export const isCancelled = (dep) =>
   dep.state === "CANCELLED" || (dep.deviations || []).some((m) => /^inställd/i.test(m));

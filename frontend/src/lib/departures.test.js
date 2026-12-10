@@ -1,4 +1,4 @@
-import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts, nextInstead } from "./departures";
+import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts, nextInstead, soon } from "./departures";
 
 const dep = { line: "13", destination: "Norsborg", scheduled: "2026-01-01T10:00:00", display_time: "3 min" };
 const alerts = [{ key: "9001-13-Norsborg-2026-01-01T10:00:00" }];
@@ -62,4 +62,11 @@ test("after a cancelled departure: the next one the same way, and the full run i
   const longer = run("01:12", "Hagsätra", { ahead: 11 });
   expect(nextInstead(shortRun, [longer])).toEqual({ next: longer, short: false, full: undefined });
   expect(nextInstead({ ...shortRun, ahead: null }, [longer]).short).toBe(true); // distance unknown
+});
+
+test("a departure's time reads as a phrase in each of SL's forms", () => {
+  // the tests run in English (navigator.language)
+  expect(soon({ display_time: "8 min" })).toBe("in 8 min");
+  expect(soon({ display_time: "19:16" })).toBe("at 19:16");
+  expect(soon({ display_time: "Nu" })).toBe("now");
 });
