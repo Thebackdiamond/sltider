@@ -356,7 +356,7 @@ const DepartureRow = ({ departure, siblings, instead, onToggleAlert, isAlerted, 
             {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
           </span>
           {cancelled && <span className="block text-xs font-bold text-danger mt-0.5">{t("Inställd")}</span>}
-          {short && <span className="block text-xs text-highlight mt-0.5">↳ {t("nästa till {0}", next.destination)} {soon(next)}</span>}
+          {short && <span className="block text-xs text-highlight mt-0.5">↳ {t("nästa till {0}", next.destination)}</span>}
           {hasDeviation && !/^inställd\.?$/i.test(departure.deviations[0]) && (
             <span className="block text-xs text-highlight line-clamp-2 mt-0.5">{departure.deviations[0]}</span>
           )}
@@ -379,7 +379,7 @@ const DepartureRow = ({ departure, siblings, instead, onToggleAlert, isAlerted, 
           <span id={timeId} className={`time-display block min-w-[6ch] text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
             {shownTime(departure)}
           </span>
-          {next && !short && <span className="block text-sm font-medium text-foreground">{t("Nästa {0}", soon(next))}</span>}
+          {next && <span className="block text-sm font-medium text-foreground">{t("Nästa {0}", soon(next))}</span>}
           {full && <span className="block text-xs text-muted-foreground">{t("till {0} {1}", full.destination, soon(full))}</span>}
         </div>
       </div>
