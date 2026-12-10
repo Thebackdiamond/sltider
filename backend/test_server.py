@@ -284,6 +284,7 @@ def _fake_departures(monkeypatch):
                 "destination": "Radiohuset", "display": "3 min", "scheduled": "2026-01-15T10:00:00",
                 "expected": "2026-01-15T10:00:00", "state": "EXPECTED",
                 "stop_area": {"name": "Karlaplan"}, "stop_point": {"id": 10045}, "deviations": [],
+                "direction_code": 2,
             }]}
 
     class FakeClient:
@@ -300,6 +301,31 @@ def test_board_is_named_after_the_site_and_keeps_the_line_group(monkeypatch):
     board = asyncio.run(server._fetch_departures("1115", 60))
     assert board.site_name == "Värtavägen"  # not the first departure's stop area
     assert board.departures[0].line_group == "Blåbuss"
+    assert board.departures[0].direction_code == 2
+
+
+def test_board_keeps_later_runs_of_a_cancelled_line_past_the_cap(monkeypatch):
+    def run(minute, line, state="EXPECTED", destination="Hagsätra"):
+        return {"line": {"designation": line, "transport_mode": "METRO"}, "destination": destination, "direction_code": 2,
+                "scheduled": f"2026-01-15T10:{minute:02}:00", "state": state, "stop_area": {"name": "Gullmarsplan"}}
+    runs = [run(0, "19", "CANCELLED")] + [run(m, "17", destination="Skarpnäck") for m in range(1, 31)] + [run(40, "19"), run(41, "18")]
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"departures": runs}
+
+    class FakeClient:
+        async def get(self, *a, **k):
+            return FakeResponse()
+
+    monkeypatch.setattr(server, "_client", FakeClient())
+    monkeypatch.setattr(server, "RAIL_STOPS", {"19": [[0, 0, n] for n in ("Gullmarsplan", "Globen", "Hagsätra")]})
+    board = asyncio.run(server._fetch_departures("9189", 60))
+    assert [d.line for d in board.departures[30:]] == ["19"]
+    assert board.departures[30].ahead == 2
+    assert board.departures[1].ahead is None  # line without a station list
 
 
 def test_board_does_not_wait_for_a_cold_site_list(monkeypatch):

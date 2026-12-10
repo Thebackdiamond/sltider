@@ -101,6 +101,8 @@ class Departure(BaseModel):
     stop_point_id: Optional[int] = None  # for /vehicle
     line_group: Optional[str] = None  # SL's own grouping, e.g. "Blåbuss", "Tvärbanan"
     line_id: Optional[int] = None  # for /lines/{id}/vehicles
+    direction_code: Optional[int] = None  # to find the next one after a cancelled departure
+    ahead: Optional[int] = None  # rail: stations from here to the destination, to tell which of two is further
 
 
 class DeparturesResponse(BaseModel):
@@ -543,6 +545,15 @@ async def get_departures(
     return response
 
 
+def stops_ahead(line, mode, here, destination):
+    names = [s[2] for s in RAIL_STOPS.get(line, [])] if mode in RAIL_MODES else []
+    return abs(names.index(destination) - names.index(here)) if here in names and destination in names else None
+
+
+def is_cancelled(dep):  # same rule as isCancelled in frontend/src/lib/departures.js
+    return dep.state == "CANCELLED" or any(m.lower().startswith("inställd") for m in dep.deviations or [])
+
+
 async def _fetch_departures(site_id: str, forecast: int):
     try:
         response = await _client.get(
@@ -589,6 +600,8 @@ async def _fetch_departures(site_id: str, forecast: int):
                     stop_point_id=(dep.get("stop_point") or {}).get("id"),
                     line_group=line_info.get("group_of_lines"),
                     line_id=line_info.get("id"),
+                    direction_code=dep.get("direction_code"),
+                    ahead=stops_ahead(line_info.get("designation"), transport_mode, (dep.get("stop_area") or {}).get("name"), dep.get("destination")),
                     deviations=[d.get("message", "") for d in dep.get("deviations", [])]
                     if dep.get("deviations")
                     else None,
@@ -597,10 +610,14 @@ async def _fetch_departures(site_id: str, forecast: int):
 
         departures.sort(key=lambda x: x.expected or x.scheduled or "9999")
 
+        # 30 rows, plus the later ones the board needs to say what to take instead of a cancelled one
+        way = lambda d: (d.line, d.transport_mode, d.direction_code)
+        gone = {way(d) for d in departures[:30] if is_cancelled(d)}
+
         return DeparturesResponse(
             site_id=site_id,
             site_name=site_name,
-            departures=departures[:30],
+            departures=departures[:30] + [d for d in departures[30:] if way(d) in gone],
         )
 
     except httpx.RequestError as exc:

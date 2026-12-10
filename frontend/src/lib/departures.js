@@ -3,6 +3,20 @@ const DUE = ["Nu", "1 min", "2 min", "3 min"];
 export const isCancelled = (dep) =>
   dep.state === "CANCELLED" || (dep.deviations || []).some((m) => /^inställd/i.test(m));
 
+// What to take instead of a cancelled departure: `next` is the first later one of the same line and direction.
+// It is `short` when it is not known to get as far (`ahead`: stations to the destination, rail only);
+// `full` is then the first one that does.
+export const nextInstead = (dep, departures) => {
+  const same = (d) => (dep.direction_code && d.direction_code ? d.direction_code === dep.direction_code : d.destination === dep.destination);
+  const reaches = (d) => d.destination === dep.destination || d.ahead > (dep.ahead ?? Infinity);
+  const later = departures.filter((d) =>
+    d.line === dep.line && d.transport_mode === dep.transport_mode && same(d) && !isCancelled(d) &&
+    Date.parse(d.expected || d.scheduled) > Date.parse(dep.scheduled));
+  const next = later[0];
+  const short = Boolean(next) && !reaches(next);
+  return { next, short, full: short ? later.find(reaches) : undefined };
+};
+
 // A watch is one departure: the stop, the line and its scheduled time
 export const alertKey = (stopId, dep) => `${stopId}-${dep.line}-${dep.destination}-${dep.scheduled}`;
 

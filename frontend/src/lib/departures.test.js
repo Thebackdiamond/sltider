@@ -1,4 +1,4 @@
-import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts } from "./departures";
+import { closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts, nextInstead } from "./departures";
 
 const dep = { line: "13", destination: "Norsborg", scheduled: "2026-01-01T10:00:00", display_time: "3 min" };
 const alerts = [{ key: "9001-13-Norsborg-2026-01-01T10:00:00" }];
@@ -41,4 +41,25 @@ test("a daily reminder fires on weekdays, once, in the 10 minutes after its time
   expect(dueClocks(routes, mon(7, 31), { a: "2026-12-04" }).length).toBe(1); // fired last Friday
   expect(dueClocks(routes, new Date(2026, 11, 6, 7, 30), {})).toEqual([]); // Sunday
   expect(dayKey(mon(7, 30))).toBe("2026-12-07");
+});
+
+test("after a cancelled departure: the next one the same way, and the full run if that one stops short", () => {
+  const run = (hhmm, destination, extra) => ({ line: "19", transport_mode: "METRO", direction_code: 2, destination, scheduled: `2026-01-01T${hhmm}:00`, ...extra });
+  const gone = run("01:02", "Hagsätra", { state: "CANCELLED" });
+  const board = [
+    run("00:55", "Hagsätra"), // leaves before the cancelled one
+    gone,
+    run("01:05", "Hässelby strand", { direction_code: 1 }),
+    run("01:08", "Hagsätra", { state: "CANCELLED" }),
+    run("01:12", "Högdalen"),
+    run("01:27", "Hagsätra"),
+  ];
+  expect(nextInstead(gone, board)).toEqual({ next: board[4], short: true, full: board[5] });
+  expect(nextInstead(gone, [gone, board[5]])).toEqual({ next: board[5], short: false, full: undefined });
+  expect(nextInstead(gone, board.slice(0, 4))).toEqual({ next: undefined, short: false, full: undefined });
+  // the cancelled one was itself the short run: a longer one passes its destination
+  const shortRun = run("01:02", "Högdalen", { state: "CANCELLED", ahead: 8 });
+  const longer = run("01:12", "Hagsätra", { ahead: 11 });
+  expect(nextInstead(shortRun, [longer])).toEqual({ next: longer, short: false, full: undefined });
+  expect(nextInstead({ ...shortRun, ahead: null }, [longer]).short).toBe(true); // distance unknown
 });

@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useDismiss } from "@/lib/useDismiss";
-import { alertKey, closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts } from "@/lib/departures";
+import { alertKey, closestStation, dayKey, dueAlerts, dueClocks, isCancelled, liveAlerts, nextInstead } from "@/lib/departures";
 import { t, LANG, switchLang } from "@/lib/i18n";
 import { stopParam, stopFromParam } from "@/lib/url";
 import {
@@ -326,10 +326,12 @@ const TripMapLive = ({ legs }) => {
 };
 
 // Departure row component
-const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) => {
+const DepartureRow = ({ departure, siblings, instead, onToggleAlert, isAlerted, stop }) => {
   const [showVehicle, setShowVehicle] = useState(false);
   const hasDeviation = departure.deviations && departure.deviations.length > 0;
   const cancelled = isCancelled(departure);
+  const { next, short, full } = instead || {};
+  const soon = (d) => shownTime(d).toLowerCase(); // "Nu" in the middle of a phrase
   const canShow = Boolean(departure.stop_point_id) && !cancelled;
   const alertLabel = t(isAlerted ? "Ta bort bevakning för linje {0} mot {1}" : "Bevaka avgång för linje {0} mot {1}", departure.line, departure.destination);
   const timeId = useId();
@@ -355,6 +357,7 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
             {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
           </span>
           {cancelled && <span className="block text-xs font-bold text-danger mt-0.5">{t("Inställd")}</span>}
+          {short && <span className="block text-xs text-highlight mt-0.5">↳ {t("nästa till {0}", next.destination)} {soon(next)}</span>}
           {hasDeviation && !/^inställd\.?$/i.test(departure.deviations[0]) && (
             <span className="block text-xs text-highlight line-clamp-2 mt-0.5">{departure.deviations[0]}</span>
           )}
@@ -373,9 +376,13 @@ const DepartureRow = ({ departure, siblings, onToggleAlert, isAlerted, stop }) =
             {isAlerted ? <Bell className="w-4 h-4" /> : <BellOff className="w-4 h-4" />}
           </button>
         )}
-        <span id={timeId} className={`time-display min-w-[6ch] text-right text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
-          {shownTime(departure)}
-        </span>
+        <div className="text-right">
+          <span id={timeId} className={`time-display block min-w-[6ch] text-2xl sm:text-3xl ${cancelled ? "line-through text-muted-foreground" : "text-foreground"}`}>
+            {shownTime(departure)}
+          </span>
+          {next && !short && <span className="block text-xs text-foreground">{t("nästa {0}", soon(next))}</span>}
+          {full && <span className="block text-xs text-muted-foreground">{t("till {0} {1}", full.destination, soon(full))}</span>}
+        </div>
       </div>
       {showVehicle && <div className="w-full basis-full cursor-auto" data-vehicle-map><VehicleBox departure={departure} siblings={siblings} stop={stop} /></div>}
     </div>
@@ -1499,6 +1506,7 @@ const Home = () => {
                       <DepartureRow
                         key={`${dep.line}-${dep.destination}-${dep.scheduled}`} // not the index: rows move up as departures leave
                         departure={dep}
+                        instead={isCancelled(dep) ? nextInstead(dep, departures) : undefined}
                         siblings={filteredDepartures.filter((d) => d.line === dep.line && d.destination === dep.destination)}
                         isAlerted={hasAlert(selectedStop.id, dep)}
                         onToggleAlert={toggleAlert}
