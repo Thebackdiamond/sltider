@@ -28,6 +28,7 @@ const EN = {
   "Ta bort bevakning för linje {0} mot {1}": "Remove alert for line {0} towards {1}",
   "Bevaka avgång för linje {0} mot {1}": "Watch departure for line {0} towards {1}",
   "Inställd": "Cancelled",
+  "Ersättningstrafik: avgår från en annan hållplats": "Replacement service: leaves from a different stop",
   "Nästa {0}": "Next {0}",
   "om {0}": "in {0}",
   "kl. {0}": "at {0}",

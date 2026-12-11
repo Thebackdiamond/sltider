@@ -356,6 +356,7 @@ const DepartureRow = ({ departure, siblings, instead, onToggleAlert, isAlerted, 
             {hasDeviation && <AlertTriangle className="w-4 h-4 text-highlight flex-shrink-0" aria-hidden="true" />}
           </span>
           {cancelled && <span className="block text-xs font-bold text-danger mt-0.5">{t("Inställd")}</span>}
+          {departure.replacement && <span className="flex items-center gap-1 text-xs text-highlight mt-0.5"><AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{t("Ersättningstrafik: avgår från en annan hållplats")}</span>}
           {short && <span className="block text-xs text-highlight mt-0.5">↳ {t("nästa till {0}", next.destination)}</span>}
           {hasDeviation && !/^inställd\.?$/i.test(departure.deviations[0]) && (
             <span className="block text-xs text-highlight line-clamp-2 mt-0.5">{departure.deviations[0]}</span>
@@ -405,6 +406,15 @@ const StopName = ({ name, locality, className = "" }) => (
   <span className={`min-w-0 break-words ${className}`}>
     <span lang="sv">{name}</span>
     {locality && <span className="text-muted-foreground ml-1 text-xs">({locality})</span>}
+  </span>
+);
+
+// Icons for the transport modes that stop at a place
+const ModeIcons = ({ modes }) => (
+  <span className="flex flex-shrink-0 items-center gap-1">
+    {TRANSPORT_MODES.filter((m) => modes?.includes(m.key)).map(({ key, label, icon: Icon, color }) => (
+      <Icon key={key} className={`w-4 h-4 ${color}`} role="img" aria-label={label} />
+    ))}
   </span>
 );
 
@@ -476,6 +486,7 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
                   className="flex-1 min-w-0 text-left min-h-11 px-4 py-3 hover:bg-secondary flex items-center gap-2">
                   <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
                   <StopName name={s.name} locality={s.locality} className="text-foreground text-sm" />
+                  <span className="ml-auto pl-2"><ModeIcons modes={s.modes} /></span>
                 </button>
                 <ShowOnMap stop={s} open={mapId === s.id} onToggle={() => setMapId(mapId === s.id ? null : s.id)} />
               </div>
@@ -1326,6 +1337,7 @@ const Home = () => {
                         >
                           <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
                           <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
+                          <span className="ml-auto pl-2"><ModeIcons modes={stop.modes} /></span>
                         </button>
                         <ShowOnMap stop={stop} open={resultMapId === stop.id} onToggle={() => setResultMapId(resultMapId === stop.id ? null : stop.id)} />
                         {routeButton(stop)}
@@ -1801,6 +1813,7 @@ const Home = () => {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
+                          <ModeIcons modes={stop.modes} />
                           <span className="text-muted-foreground text-sm font-mono">{stop.distance}m</span>
                           <ArrowRight className="w-4 h-4 text-muted-foreground" />
                         </div>

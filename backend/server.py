@@ -87,6 +87,7 @@ class StopSearchResult(BaseModel):
     lat: Optional[float] = None
     lon: Optional[float] = None
     score: Optional[int] = None
+    modes: list[str] = []  # transport modes that stop here, from its stop areas
 
 
 class Departure(BaseModel):
@@ -103,6 +104,7 @@ class Departure(BaseModel):
     line_group: Optional[str] = None  # SL's own grouping, e.g. "Blåbuss", "Tvärbanan"
     line_id: Optional[int] = None  # for /lines/{id}/vehicles
     direction_code: Optional[int] = None  # to find the next one after a cancelled departure
+    replacement: bool = False  # leaves from the stop's replacement-traffic stop, not the stop itself
     ahead: Optional[int] = None  # rail: stations from here to the destination, to tell which of two is further
 
 
@@ -221,6 +223,45 @@ async def get_cached_sites():
 # SL's blue bus lines (group_of_lines "Blåbuss" in /v1/lines?transport_authority_id=1, December 2026).
 # Fixed list; backend/tools/check_blue_buses.py (monthly GitHub Action) says when SL changes it.
 BLUE_BUSES = {"1", "2", "3", "4", "5", "6", "172", "173", "175", "176", "177", "178", "179", "471", "474", "670", "676", "677", "873", "875"}
+
+
+AREA_MODE = {"METROSTN": "METRO", "RAILWSTN": "TRAIN", "TRAMSTN": "TRAM", "BUSTERM": "BUS", "SHIPBER": "SHIP", "FERRYBER": "SHIP"}
+MODE_ORDER = ["METRO", "TRAIN", "TRAM", "BUS", "SHIP"]
+
+
+def site_modes(site, areas):
+    found = {AREA_MODE.get(areas.get(a)) for a in site.get("stop_areas") or []}
+    return [m for m in MODE_ORDER if m in found]
+
+
+def haversine(lat1, lon1, lat2, lon2):
+    R = 6371000  # Earth radius in meters
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlam = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+_repl_memo: tuple = (None, {})
+
+
+def replacements(sites):
+    """Replacement-traffic stops (note "ersättning…") -> the regular stop of the same name within 2 km, as {replacement id: original id}."""
+    global _repl_memo
+    if _repl_memo[0] is not sites:
+        by_name = {}
+        for x in sites:
+            if not (x.get("note") or "").startswith("ersättning"):
+                by_name.setdefault(x.get("name"), []).append(x)
+        found = {}
+        for x in sites:
+            if (x.get("note") or "").startswith("ersättning") and x.get("lat") is not None:
+                near = [(haversine(x["lat"], x["lon"], o["lat"], o["lon"]), o) for o in by_name.get(x["name"], []) if o.get("lat") is not None]
+                if near and min(near, key=lambda t: t[0])[0] <= 2000:
+                    found[str(x["id"])] = str(min(near, key=lambda t: t[0])[1]["id"])
+        _repl_memo = (sites, found)
+    return _repl_memo[1]
 
 
 # ── Smart search helpers ─────────────────────────────────────────
@@ -520,6 +561,19 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
             pass  # Return local results without v2 enrichment
 
     results = sorted(results_map.values(), key=lambda r: r.score or 0, reverse=True)[:15]
+    if local_task.done():  # the modes are a bonus: no stop list or stop-point list, no icons
+        try:
+            areas = (await cached(_gids_cache, _gids_lock, 86400, _load_gids))["area"]
+            sites = await get_cached_sites()
+            by_id = {str(x.get("id")): x for x in sites}
+            repl = replacements(sites)
+            for r in results:
+                if r.id in by_id:
+                    extra = [a for rid, oid in repl.items() if oid == r.id for a in by_id[rid].get("stop_areas") or []]
+                    r.modes = site_modes({"stop_areas": (by_id[r.id].get("stop_areas") or []) + extra}, areas)
+            results = [r for r in results if r.id not in repl]  # replacement stops are reached through their original
+        except Exception as exc:
+            logger.warning(f"Stop modes unavailable: {exc}")
     if local_task.done() and v2_task.done():  # an answer without the stop list or the stop-finder is not worth keeping
         if len(_search_cache) > 500:
             _search_cache.clear()
@@ -537,6 +591,7 @@ async def get_departures(
     site_id: int, forecast: int = Query(60, ge=1, le=240, description="Forecast in minutes")
 ):
     """Get real-time departures for a specific stop/station"""
+    site_id = int(replacements(_sites_cache["data"] or []).get(str(site_id), site_id))  # a replacement stop is never shown on its own
     key = (site_id, forecast)
     hit = _dep_cache.get(key)
     if hit and time.time() - hit[0] < DEP_TTL:
@@ -568,6 +623,7 @@ async def _fetch_departures(site_id: str, forecast: int):
             f"{SL_TRANSPORT_BASE}/sites/{site_id}/departures",
             params={"forecast": forecast},
         )
+        extra = [rid for rid, oid in replacements(_sites_cache["data"] or []).items() if oid == site_id]
 
         if response.status_code == 404:
             raise HTTPException(status_code=404, detail="Stop not found")
@@ -581,6 +637,13 @@ async def _fetch_departures(site_id: str, forecast: int):
         data = response.json()
         departures = []
         raw_departures = data.get("departures", [])
+        for rid in extra:  # the original's replacement stops: their buses are part of this board; a failure there must not lose the board
+            try:
+                more = await _client.get(f"{SL_TRANSPORT_BASE}/sites/{rid}/departures", params={"forecast": forecast})
+                if more.status_code == 200:
+                    raw_departures += [{**d, "replacement": True} for d in more.json().get("departures", [])]
+            except httpx.RequestError:
+                pass
 
         site_name = f"Stop {site_id}"
         if raw_departures and raw_departures[0].get("stop_area"):
@@ -608,6 +671,7 @@ async def _fetch_departures(site_id: str, forecast: int):
                     stop_point_id=(dep.get("stop_point") or {}).get("id"),
                     line_group=line_info.get("group_of_lines"),
                     line_id=line_info.get("id"),
+                    replacement=bool(dep.get("replacement")),
                     direction_code=dep.get("direction_code"),
                     ahead=stops_ahead(line_info.get("designation"), transport_mode, (dep.get("stop_area") or {}).get("name"), dep.get("destination")),
                     deviations=[d.get("message", "") for d in dep.get("deviations", [])]
@@ -974,14 +1038,6 @@ async def nearby_stops(
     radius: int = Query(1000, ge=50, le=5000, description="Radius in meters"),
 ):
     """Find nearby stops using cached sites list and distance calculation"""
-    def haversine(lat1, lon1, lat2, lon2):
-        R = 6371000  # Earth radius in meters
-        phi1, phi2 = math.radians(lat1), math.radians(lat2)
-        dphi = math.radians(lat2 - lat1)
-        dlam = math.radians(lon2 - lon1)
-        a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
-        return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
     try:
         sites = await get_cached_sites()
         try:
@@ -989,6 +1045,7 @@ async def nearby_stops(
         except Exception:  # the rail flag is a bonus: still answer without it
             areas = {}
         nearby = []
+        repl = replacements(sites)
 
         for site in sites:
             s_lat = site.get("lat")
@@ -997,7 +1054,7 @@ async def nearby_stops(
                 continue
 
             dist = haversine(lat, lon, s_lat, s_lon)
-            if dist <= radius:
+            if dist <= radius and str(site.get("id")) not in repl:
                 nearby.append(
                     {
                         "id": str(site.get("id", "")),
@@ -1006,6 +1063,7 @@ async def nearby_stops(
                         "lat": s_lat,
                         "lon": s_lon,
                         "distance": round(dist),
+                        "modes": site_modes(site, areas),
                         "rail": any(areas.get(a) in ("METROSTN", "RAILWSTN") for a in site.get("stop_areas") or []),
                     }
                 )
