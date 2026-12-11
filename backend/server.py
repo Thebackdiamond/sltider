@@ -228,7 +228,7 @@ BLUE_BUSES = {"1", "2", "3", "4", "5", "6", "172", "173", "175", "176", "177", "
 # Curated station dataset with synonyms and popularity weights
 STATION_DATA = [
     {"name": "T-Centralen", "weight": 100, "keywords": ["centralen", "t-cen", "tcen", "tcentralen", "sergels torg", "åhléns city", "vasagatan"]},
-    {"name": "Stockholm City", "weight": 95, "keywords": ["centralstation", "centralen", "t-centralen", "stockholm c", "stockholmc"]},
+    {"name": "Stockholm City", "locality": "Stockholm", "weight": 95, "keywords": ["centralstation", "centralen", "t-centralen", "stockholm c", "stockholmc"]},
     {"name": "Slussen", "weight": 85, "keywords": ["södermalmstorg", "katarinahissen", "gamla stan", "söder"]},
     {"name": "Gullmarsplan", "weight": 80, "keywords": ["söderort", "johanneshov", "mårtensdal", "bytesterminal"]},
     {"name": "Odenplan", "weight": 75, "keywords": ["vasastan", "oden", "odenplan plaza"]},
@@ -269,6 +269,9 @@ def normalize_swedish(text: str) -> str:
     for src, dst in replacements.items():
         text = text.replace(src, dst)
     return text
+
+# Curated localities, for stops whose SL site has no note
+STATION_LOCALITY = {s["name"].lower(): s["locality"] for s in STATION_DATA if "locality" in s}
 
 # Build lookup indices for fast synonym matching
 _synonym_index: dict[str, list[dict]] = {}  # normalized keyword -> list of station entries
@@ -439,7 +442,7 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
                         id=sid,
                         name=site_name,
                         global_id=str(site.get("gid", "")) if site.get("gid") else None,
-                        locality=site.get("note") or None,
+                        locality=site.get("note") or STATION_LOCALITY.get(site_name_lower),
                         type=site.get("type", "STOP"),
                         lat=site.get("lat"),
                         lon=site.get("lon"),
