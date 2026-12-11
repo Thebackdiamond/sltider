@@ -24,6 +24,7 @@ import {
   Ship,
   RefreshCw,
   Navigation,
+  Route,
   AlertTriangle,
   OctagonX,
   History,
@@ -1059,7 +1060,7 @@ const Home = () => {
       aria-label={t("Res till {0}", stop.name)}
       data-testid="route-to-button"
     >
-      <Navigation className="w-4 h-4" />
+      <Route className="w-4 h-4" />
     </button>
   );
 
