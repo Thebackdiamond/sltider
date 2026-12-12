@@ -1004,12 +1004,12 @@ async def search_lines(q: str = Query(..., min_length=1, max_length=10)):
 
 
 @api_router.get("/lines/{line_id}")
-async def line_info(line_id: int):
+async def line_info(line_id: int, lang: str = "sv"):
     """A line, its current disruptions and, for rail, its track and stations."""
     line = next((l for l in await get_cached_lines() if l["id"] == line_id), None)
     if not line:
         raise HTTPException(status_code=404, detail="Unknown line")
-    deviations = await line_deviations(line_id)
+    deviations = await line_deviations(line_id, lang)
     rail = line["transport_mode"] in RAIL_MODES
     path = RAIL_LINES.get(line["line"]) if rail else None
     stops = [{"lat": a, "lon": o, "name": n} for a, o, n in RAIL_STOPS.get(line["line"], [])] if rail else None
@@ -1017,12 +1017,13 @@ async def line_info(line_id: int):
 
 
 DEV_TTL = 60  # seconds: disruption notices change over minutes, and every open line card asks every 15 s
-_dev_cache: dict = {}  # line id -> (timestamp, deviations)
+_dev_cache: dict = {}  # (line id, language) -> (timestamp, deviations)
 
 
-async def line_deviations(line_id: int):
+async def line_deviations(line_id: int, lang: str = "sv"):
     """The line's current disruptions as [{header, details}], or None when SL does not answer (not cached)."""
-    hit = _dev_cache.get(line_id)
+    lang = "en" if lang == "en" else "sv"  # only these two, so the cache stays small
+    hit = _dev_cache.get((line_id, lang))
     if hit and time.time() - hit[0] < DEV_TTL:
         return hit[1]
     try:
@@ -1035,10 +1036,11 @@ async def line_deviations(line_id: int):
     deviations = []
     for m in messages:
         variants = m.get("message_variants") or []
-        v = next((v for v in variants if v.get("language") == "sv"), variants[0] if variants else None)
+        pick = lambda code: next((v for v in variants if v.get("language") == code), None)
+        v = pick(lang) or pick("sv") or (variants[0] if variants else None)  # SL does not always translate
         if v:
             deviations.append({"header": v.get("header") or "", "details": (v.get("details") or "").strip()})
-    _dev_cache[line_id] = (time.time(), deviations)  # bounded: one entry per SL line
+    _dev_cache[(line_id, lang)] = (time.time(), deviations)  # bounded: one entry per SL line
     return deviations
 
 

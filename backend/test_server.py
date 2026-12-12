@@ -761,3 +761,16 @@ def test_bus_line_path_picks_longest_shape_through_the_stops():
     assert len(got) == 4 and got[0][0] == 58.99
     assert server.bus_line_path(static, "5", [[59.0, 18.0], [59.01, 18.0]]) is None
     assert server.bus_line_path(None, "4", [[59.0, 18.0], [59.01, 18.0]]) is None
+
+
+def test_line_disruptions_use_the_asked_language_with_swedish_as_fallback(monkeypatch):
+    class SL:
+        async def get(self, *a, **k):
+            both = {"message_variants": [{"language": "sv", "header": "Svenska", "details": ""}, {"language": "en", "header": "English", "details": ""}]}
+            only_sv = {"message_variants": [{"language": "sv", "header": "Bara svenska", "details": ""}]}
+            return httpx.Response(200, json=[both, only_sv])
+    monkeypatch.setattr(server, "_client", SL())
+    server._dev_cache.clear()
+    heads = lambda lang: [d["header"] for d in asyncio.run(server.line_deviations(9, lang))]
+    assert heads("en") == ["English", "Bara svenska"]
+    assert heads("sv") == ["Svenska", "Bara svenska"]

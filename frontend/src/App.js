@@ -649,7 +649,7 @@ const LinePanel = ({ line, onClose }) => {
     let gotInfo = false;
     const load = () => {
       if (document.hidden || gotInfo) return;
-      get(`${API}/lines/${line.id}`)
+      get(`${API}/lines/${line.id}`, { params: { lang: LANG } })
         .then((r) => { if (!stale) { gotInfo = true; setInfo(r.data); } })
         .catch(() => { if (!stale) setInfo(false); });
     };
