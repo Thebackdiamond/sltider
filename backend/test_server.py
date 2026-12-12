@@ -748,3 +748,16 @@ def test_leg_carries_notices_cancellation_and_planned_times():
     assert leg.planned_arrival is None  # 40 s late is on time
     plain = server.parse_leg({"origin": {"name": "a"}, "destination": {"name": "b"}})
     assert plain.deviations is None and not plain.cancelled and plain.planned_departure is None
+
+
+def test_bus_line_path_picks_longest_shape_through_the_stops():
+    from array import array
+    short = array("f", [59.0, 18.0, 59.01, 18.0])
+    long = array("f", [58.99, 18.0, 59.0, 18.0, 59.01, 18.0, 59.02, 18.0])
+    other = array("f", [59.0, 19.0, 59.01, 19.0])
+    static = {"lines": {"a": ("4", True), "b": ("4", True), "c": ("4", True)}, "shape": {"a": "s", "b": "l", "c": "o"},
+              "shapes": {"s": short, "l": long, "o": other}}
+    got = server.bus_line_path(static, "4", [[59.0, 18.0], [59.01, 18.0]])
+    assert len(got) == 4 and got[0][0] == 58.99
+    assert server.bus_line_path(static, "5", [[59.0, 18.0], [59.01, 18.0]]) is None
+    assert server.bus_line_path(None, "4", [[59.0, 18.0], [59.01, 18.0]]) is None

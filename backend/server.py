@@ -138,6 +138,8 @@ class TripLeg(BaseModel):
     dest_lon: Optional[float] = None
     path: Optional[List[List[float]]] = None  # the route's real shape, [[lat, lon], ...]
     stops: Optional[List[LegStop]] = None  # every stop along the leg
+    line_path: Optional[List[List[float]]] = None  # rail only: the whole line's track, to show the part beyond the leg
+    line_stops: Optional[List[List]] = None  # rail only: the line's stations, [lat, lon, name]
     direction: Optional[str] = None  # where the line is headed
     platform: Optional[str] = None  # platform/stand the leg departs from
     distance_m: Optional[int] = None  # walking distance
@@ -806,14 +808,23 @@ def parse_leg(leg: dict) -> TripLeg:
     ]
     origin_lat, origin_lon = point_coords(origin_data)
     dest_lat, dest_lon = point_coords(dest_data)
+    mode = leg_mode((transport.get("product") or {}).get("name", ""))
+    line = transport.get("disassembledName") or transport.get("number", "")
+    # only when the leg's stops sit on the track (same check as the live map)
+    track = RAIL_LINES.get(line) if mode in RAIL_MODES else None
+    if mode == "BUS":
+        track = bus_line_path(_trip_lines_cache["data"], line, [[s.lat, s.lon] for s in stops])
+    on_track = bool(track) and (mode == "BUS" or track_ahead(track, [[s.lat, s.lon] for s in stops]) is not None)
     return TripLeg(
         origin=origin_name,
         destination=dest_name,
         departure_time=format_time(dep_time),
         arrival_time=format_time(arr_time),
         duration_minutes=leg.get("duration", 0) // 60,
-        transport_mode=leg_mode((transport.get("product") or {}).get("name", "")),
-        line=transport.get("disassembledName") or transport.get("number", ""),
+        transport_mode=mode,
+        line=line,
+        line_path=track if on_track else None,
+        line_stops=RAIL_STOPS.get(line) if on_track and mode != "BUS" else None,
         origin_lat=origin_lat,
         origin_lon=origin_lon,
         dest_lat=dest_lat,
@@ -1359,6 +1370,29 @@ def _thin(points):
             continue
         out.extend((lat, lon))
     return out
+
+
+def bus_line_path(static, line, stops):
+    """The longest road shape of bus `line` that the leg's `stops` ([lat, lon]) run along, or None. Only from the timetable
+    when it is already loaded (the planner never starts that download); no stations: the timetable's stop times are not kept."""
+    if not static or len(stops) < 2:
+        return None
+    by_line = static.get("by_line")
+    if by_line is None:
+        by_line = static["by_line"] = {}
+        for trip, key in static["lines"].items():
+            if sid := static["shape"].get(trip):
+                by_line.setdefault(key, set()).add(sid)
+    best = None
+    for sid in by_line.get((line, True), ()):
+        pts = static["shapes"].get(sid)
+        if not pts or (best and len(pts) <= 2 * len(best)):
+            continue
+        path = [[round(pts[i], 5), round(pts[i + 1], 5)] for i in range(0, len(pts), 2)]
+        # the two ends first: most of the line's other shapes fail there, so the full check runs rarely
+        if all(_locate(path, p)[0] <= OFF_TRACK for p in (stops[0], stops[-1])) and track_ahead(path, stops):
+            best = path
+    return best
 
 
 def trip_shape(static, trip):

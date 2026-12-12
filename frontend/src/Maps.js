@@ -120,6 +120,13 @@ export const TripMap = ({ legs, vehicles = [] }) => {
       <BaseTiles />
       {drawn.map((leg, i) => (
         <Fragment key={i}>
+          {/* the rest of the line, faded */}
+          {leg.line_path && <Polyline positions={leg.line_path} className={`${legClass(leg.transport_mode, leg.tone)} route-past`} weight={5} />}
+          {(leg.line_stops || []).map(([lat, lon, name], k) => (
+            <CircleMarker key={`o${k}`} center={[lat, lon]} radius={3} className="stop-dot stop-dot-mini stop-dot-past">
+              <Tooltip direction="top">{name}</Tooltip>
+            </CircleMarker>
+          ))}
           <Polyline
             positions={shape(leg)}
             className={legClass(leg.transport_mode, leg.tone)}
