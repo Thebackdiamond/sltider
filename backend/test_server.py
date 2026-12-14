@@ -583,13 +583,13 @@ def test_trip_lines_come_from_static_gtfs():
     import io, zipfile
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("routes.txt", "\ufeffroute_id,route_short_name,route_type\nm14,14,401\nb14,14,714\nb4,4,700\n")
-        z.writestr("trips.txt", "route_id,service_id,trip_id,shape_id\nm14,1,t1,\nb14,1,t2,s2\nb4,1,t3,s3\nx,1,t4,s3\n")
+        z.writestr("routes.txt", "\ufeffroute_id,route_short_name,route_type\nm14,14,401\nb14,14,714\nb4,4,700\ns14,14,1000\n")
+        z.writestr("trips.txt", "route_id,service_id,trip_id,shape_id\nm14,1,t1,\nb14,1,t2,s2\nb4,1,t3,s3\nx,1,t4,s3\ns14,1,t5,\n")
         z.writestr("shapes.txt", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"
                    "s2,59.0,18.0,1\ns2,59.00001,18.0,2\ns2,59.01,18.0,3\ns2,59.01001,18.0,4\n"  # 1 m steps are dropped, the end is kept
                    "s3,59.2,18.2,2\ns3,59.1,18.1,1\n")  # sorted by sequence
     static = server.parse_trip_lines(buf.getvalue())
-    assert static["lines"] == {"t1": ("14", False), "t2": ("14", True), "t3": ("4", True)}
+    assert static["lines"] == {"t1": ("14", "METRO"), "t2": ("14", "BUS"), "t3": ("4", "BUS"), "t5": ("14", "SHIP")}  # a boat shares the metro's number
     assert static["shape"] == {"t2": "s2", "t3": "s3"}
     assert server.trip_shape(static, "t2") == [[59.0, 18.0], [59.01, 18.0], [59.01001, 18.0]]
     assert server.trip_shape(static, "t3") == [[59.1, 18.1], [59.2, 18.2]]
@@ -604,7 +604,7 @@ def test_line_vehicles_keeps_only_live_vehicles_of_the_line(monkeypatch):
     monkeypatch.setattr(server, "get_cached_lines", lines)
     pos = lambda age: {"lat": 59.3, "lon": 18.0, "bearing": 0, "speed": 0, "timestamp": now - age}
     server._realtime_cache.update(timestamp=now, data={"stops": {}, "routes": {}, "positions": {"t1": pos(10), "t2": pos(10), "t5": pos(600)}})
-    lines = {"t1": ("14", False), "t2": ("14", True), "t5": ("14", True)}
+    lines = {"t1": ("14", "METRO"), "t2": ("14", "BUS"), "t5": ("14", "BUS")}
     road = server.array("f", [59.3, 18.0, 59.31, 18.0])
     server._trip_lines_cache.update(timestamp=now, data={"lines": lines, "shape": {"t2": "s"}, "shapes": {"s": road}})
     server._gids_cache.update(timestamp=now, data={"place": {}})
@@ -699,7 +699,7 @@ def test_line_vehicles_are_placed_once_per_realtime_refresh(monkeypatch):
     monkeypatch.setattr(server, "_place_line_vehicles", lambda *a: placed.append(1) or real(*a))
     feed = lambda: {"stops": {}, "routes": {}, "positions": {"t1": {"lat": 59.3, "lon": 18.0, "bearing": 0, "speed": 0, "timestamp": now}}}
     server._realtime_cache.update(timestamp=now, data=feed())
-    server._trip_lines_cache.update(timestamp=now, data={"lines": {"t1": ("15", True)}, "shape": {}, "shapes": {}})
+    server._trip_lines_cache.update(timestamp=now, data={"lines": {"t1": ("15", "BUS")}, "shape": {}, "shapes": {}})
     server._gids_cache.update(timestamp=now, data={"place": {}})
     for _ in range(3):  # three viewers
         assert [v["id"] for v in asyncio.run(server.line_vehicles(925, have=[]))["vehicles"]] == ["t1"]
@@ -755,7 +755,7 @@ def test_bus_line_path_picks_longest_shape_through_the_stops():
     short = array("f", [59.0, 18.0, 59.01, 18.0])
     long = array("f", [58.99, 18.0, 59.0, 18.0, 59.01, 18.0, 59.02, 18.0])
     other = array("f", [59.0, 19.0, 59.01, 19.0])
-    static = {"lines": {"a": ("4", True), "b": ("4", True), "c": ("4", True)}, "shape": {"a": "s", "b": "l", "c": "o"},
+    static = {"lines": {"a": ("4", "BUS"), "b": ("4", "BUS"), "c": ("4", "BUS")}, "shape": {"a": "s", "b": "l", "c": "o"},
               "shapes": {"s": short, "l": long, "o": other}}
     got = server.bus_line_path(static, "4", [[59.0, 18.0], [59.01, 18.0]])
     assert len(got) == 4 and got[0][0] == 58.99

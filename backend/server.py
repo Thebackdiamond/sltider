@@ -1323,21 +1323,20 @@ _trip_lines_lock = asyncio.Lock()
 _static_failed_at = 0.0  # a failed download is not retried for an hour
 
 
-def is_bus_route(route_type: str) -> bool:
-    """GTFS route types: 3 and 700-799 are buses (replacement buses included)."""
-    t = int(route_type or 3)
-    return t == 3 or 700 <= t < 800
+def route_mode(route_type: str) -> str:
+    """SL's transport_mode for a GTFS route type (SL uses 100, 401, 700, 900, 1000); replacement buses are BUS."""
+    return {1: "TRAIN", 4: "METRO", 9: "TRAM", 10: "SHIP"}.get(int(route_type or 700) // 100, "BUS")
 
 
 SHAPE_STEP = 0.00013  # degrees, about 15 m: closer shape points are dropped (halves the ~3 million points, keeps every bend)
 
 
 def parse_trip_lines(data: bytes) -> dict:
-    """{"lines": trip id -> (line number, is bus), "shape": trip id -> shape id, "shapes": shape id -> array of lat, lon, ...}.
-    A line number is shared only by a line and its replacement buses."""
+    """{"lines": trip id -> (line number, transport mode), "shape": trip id -> shape id, "shapes": shape id -> array of lat, lon, ...}.
+    Boats, replacement buses and rail share line numbers, hence the mode."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         read = lambda name: csv.DictReader(io.TextIOWrapper(z.open(name), encoding="utf-8-sig"))
-        routes = {r["route_id"]: (r["route_short_name"], is_bus_route(r.get("route_type"))) for r in read("routes.txt")}
+        routes = {r["route_id"]: (r["route_short_name"], route_mode(r.get("route_type"))) for r in read("routes.txt")}
         lines, shape_of = {}, {}
         for t in read("trips.txt"):
             if t["route_id"] in routes:
@@ -1386,7 +1385,7 @@ def bus_line_path(static, line, stops):
             if sid := static["shape"].get(trip):
                 by_line.setdefault(key, set()).add(sid)
     best = None
-    for sid in by_line.get((line, True), ()):
+    for sid in by_line.get((line, "BUS"), ()):
         pts = static["shapes"].get(sid)
         if not pts or (best and len(pts) <= 2 * len(best)):
             continue
@@ -1447,7 +1446,7 @@ _line_vehicles_cache: dict = {}  # line id -> (the realtime data it was built fr
 
 def _place_line_vehicles(line, realtime, static, all_gids):
     """(vehicles, shape id -> path) of the line's reporting vehicles."""
-    key = (line["line"], line["transport_mode"] == "BUS")
+    key = (line["line"], line["transport_mode"])
     now = time.time()
     track = RAIL_LINES.get(line["line"])
     vehicles, shapes = [], {}
