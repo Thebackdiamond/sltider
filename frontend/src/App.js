@@ -306,7 +306,7 @@ const TripMapLive = ({ legs }) => {
       : null;
   });
   const { answers, loaded, configured, failed } = useVehicles(requests);
-  const vehicles = answers.map((a) => a?.vehicle || null);
+  const vehicles = answers.map((a) => (a?.vehicle ? { ...a.vehicle, route: a.route, ahead: a.ahead_path } : null));
   const live = vehicles.filter((v, i) => v && legs[i]?.path).length; // the map draws a vehicle only on a leg with a path
   const status = !requests.some(Boolean) ? null
     : !loaded ? t("Letar efter fordonen...")

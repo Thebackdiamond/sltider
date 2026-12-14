@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { smooth } from "@/lib/smooth";
-import { drift } from "@/lib/drift";
+import { course, drift } from "@/lib/drift";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Popup, Tooltip, Circle, useMap } from "react-leaflet";
 import L from "leaflet";
 
@@ -29,21 +29,24 @@ const MODE_CLASS = { METRO: "metro", BUS: "bus", TRAIN: "train", TRAM: "tram", S
 // `tone`: the line's own colour (red metro, blue bus, light rail lines) when the caller knows it
 const legClass = (mode, tone) => `route-leg route-${MODE_CLASS[mode] ? tone || MODE_CLASS[mode] : "walk"}`;
 
-// The feed's bearing, or else the way to the next stop ahead (more than 60 m off) when it leaves the bearing out
-const heading = (v) => {
-  if (v.bearing) return v.bearing;
+// The way the line runs where the vehicle is drawn (`at`); without a line there, the way to the next stop ahead (more than
+// 60 m off), else the feed's bearing (from its last positions, so it can point off the line)
+const heading = (v, at = [v.lat, v.lon]) => {
+  const dir = course(v.ahead, at) ?? course(v.course, at);
+  if (dir !== null) return dir;
   const kx = Math.cos((v.lat * Math.PI) / 180);
-  for (const p of (v.route || []).filter((q) => !q.passed)) {
+  // `passed` lags a minute, so a stop timed before the report is behind too
+  for (const p of (v.route || []).filter((q) => !q.passed && !(q.time && q.time <= v.timestamp))) {
     const dx = (p.lon - v.lon) * kx;
     const dy = p.lat - v.lat;
     if (Math.hypot(dx, dy) * 111320 > 60) return (Math.atan2(dx, dy) * 180) / Math.PI;
   }
-  return 0;
+  return v.bearing || 0;
 };
 
 // A live vehicle: a pin in the colour of the line, its number inside and an arrow orbiting it towards its heading
-const vehicleIcon = (v, selected, small) => new L.DivIcon({
-  html: `<div class="vpin vpin-${v.tone}${selected ? " vpin-on" : ""}${small ? " vpin-small" : ""}"><i class="vpin-dir" style="transform:rotate(${heading(v)}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(v.line).replace(/[^\w]/g, "")}</div>`,
+const vehicleIcon = (v, dir, selected, small) => new L.DivIcon({
+  html: `<div class="vpin vpin-${v.tone}${selected ? " vpin-on" : ""}${small ? " vpin-small" : ""}"><i class="vpin-dir" style="transform:rotate(${dir}deg)"><svg viewBox="-2 -2 20 11"><path d="M0 7 L8 0 L16 7"/></svg></i>${String(v.line).replace(/[^\w]/g, "")}</div>`,
   iconSize: [34, 34],
   iconAnchor: [17, 17],
   className: "",
@@ -60,7 +63,7 @@ const useDriftedPosition = (vehicle, fast) => {
   useEffect(() => {
     const from = shown.current;
     const start = Date.now();
-    const dir = heading(vehicle);
+    const dir = vehicle.bearing || heading(vehicle); // for moving on where there is no path
     const tick = () => {
       const g = drift(vehicle, Date.now() / 1000 + (vehicle.skew || 0), vehicle.ahead, dir); // by the server clock
       const k = !from || STILL ? 1 : Math.min((Date.now() - start) / 1000, 1);
@@ -79,7 +82,8 @@ const useDriftedPosition = (vehicle, fast) => {
 const Vehicle = ({ vehicle, selected, small, onSelect, fast = true }) => {
   const pos = useDriftedPosition(vehicle, fast);
   // the same icon object while nothing on it changes: a new one would rebuild the marker five times a second
-  const icon = useMemo(() => vehicleIcon(vehicle, selected, small), [heading(vehicle), vehicle.bearing, vehicle.line, vehicle.tone, selected, small]);
+  const dir = Math.round(heading(vehicle, pos) / 5) * 5;
+  const icon = useMemo(() => vehicleIcon(vehicle, dir, selected, small), [dir, vehicle.line, vehicle.tone, selected, small]);
   return (
   <Marker
     position={pos}
@@ -146,7 +150,7 @@ export const TripMap = ({ legs, vehicles = [] }) => {
           )}
         </Fragment>
       ))}
-      {legs.map((leg, i) => vehicles[i] && leg.path && <Vehicle key={`v${i}`} vehicle={{ ...vehicles[i], line: leg.line, tone: leg.tone }} />)}
+      {legs.map((leg, i) => vehicles[i] && leg.path && <Vehicle key={`v${i}`} vehicle={{ ...vehicles[i], line: leg.line, tone: leg.tone, course: leg.path }} />)}
       <FitVehicles points={points} vehicles={legs.flatMap((leg, i) => (vehicles[i] && leg.path ? [[vehicles[i].lat, vehicles[i].lon]] : []))} />
       {first && (
         <CircleMarker center={[first.origin_lat, first.origin_lon]} radius={9} className="stop-dot stop-dot-start">

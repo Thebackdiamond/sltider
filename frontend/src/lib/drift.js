@@ -2,6 +2,7 @@
 const M = 111320; // metres per degree of latitude
 const CAP = 30; // seconds: past this the guess goes wrong (a bus turns, a train stops at a station)
 const NEAR = 100; // metres: a track that starts further from the vehicle is not where it is
+const ON = 25; // metres: this close, the point is on that stretch of the line
 
 const metres = (a, b) => Math.hypot(b[0] - a[0], (b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180)) * M;
 
@@ -50,4 +51,27 @@ export const drift = (v, now, path, bearing) => {
   if (onPath) return along(path, d);
   const r = (bearing * Math.PI) / 180;
   return [v.lat + (d * Math.cos(r)) / M, v.lon + (d * Math.sin(r)) / (M * Math.cos((v.lat * Math.PI) / 180))];
+};
+
+// Which way the line runs (degrees) where `point` is: towards the spot 40 m further along `path`. null when the path does
+// not pass within NEAR. Only its first pass counts: a road that loops back runs the other way there.
+export const course = (path, point) => {
+  const k = Math.cos((point[0] * Math.PI) / 180);
+  let best = NEAR, at = -1, spot;
+  for (let i = 0; i < (path?.length || 0) - 1; i++) {
+    const [a, b] = [path[i], path[i + 1]];
+    const [dy, dx] = [b[0] - a[0], (b[1] - a[1]) * k];
+    const len = dx * dx + dy * dy;
+    if (!len) continue;
+    const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * dy + (point[1] - a[1]) * k * dx) / len));
+    const p = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    const gap = metres(point, p);
+    if (gap < best) [best, at, spot] = [gap, i, p];
+    else if (best < ON && gap > NEAR) break;
+  }
+  if (at < 0) return null;
+  let to = along([spot, ...path.slice(at + 1)], 40);
+  let from = spot;
+  if (metres(from, to) < 1) [from, to] = [path[at], path[at + 1]]; // at the very end
+  return (Math.atan2((to[1] - from[1]) * k, to[0] - from[0]) * 180) / Math.PI;
 };

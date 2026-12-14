@@ -1,4 +1,4 @@
-import { drift } from "./drift";
+import { course, drift } from "./drift";
 
 const v = { lat: 59.3, lon: 18.0, speed: 10, timestamp: 1000 };
 const north = (p) => (p[0] - v.lat) * 111320; // metres
@@ -41,4 +41,15 @@ test("a road that loops back past the stop does not count the far pass", () => {
   const road = [[59.3, 18.0], [59.3 + 100 * m, 18.0], [59.3 + 100 * m, 18.0 + 2000 * e], [59.3 + 120 * m, 18.0 + 2000 * e], [59.3 + 120 * m, 18.0 + 2 * e]];
   const route = [{ lat: 59.3 + 120 * m, lon: 18.0, passed: false, time: 1020 }];
   expect(north(drift({ ...v, speed: -0.3, route }, 1020, road, 0))).toBeCloseTo(100, 0);
+});
+
+test("the arrow follows the line where the vehicle is, not the way to it", () => {
+  const m = 1 / 111320, e = 1 / (111320 * Math.cos((59.3 * Math.PI) / 180));
+  // 100 m north, then 100 m east, then back south
+  const road = [[59.3, 18.0], [59.3 + 100 * m, 18.0], [59.3 + 100 * m, 18.0 + 100 * e], [59.3, 18.0 + 100 * e]];
+  expect(course(road, [59.3 + 10 * m, 18.0 + 5 * e])).toBeCloseTo(0, 0);
+  expect(course(road, [59.3 + 100 * m, 18.0 + 30 * e])).toBeCloseTo(90, 0);
+  expect(course(road, [59.3, 18.0 + 100 * e])).toBeCloseTo(180, 0); // the very end
+  expect(course(road, [59.31, 18.0])).toBeNull(); // off the line
+  expect(course(null, [59.3, 18.0])).toBeNull();
 });
