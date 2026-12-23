@@ -38,6 +38,8 @@ import {
   ChevronDown,
   Sun,
   Moon,
+  House,
+  Landmark,
 } from "lucide-react";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "/_/backend"; // same domain on Vercel; .env.development points elsewhere
@@ -432,14 +434,23 @@ const arrowKeys = (e) => {
 };
 
 // Tells screen readers what a search returned; stays mounted so changes are announced
-const SearchStatus = ({ query, search }) => {
+// `places`: the planner also finds addresses and places, so it counts "results"
+const SearchStatus = ({ query, search, places }) => {
   const n = search.results.length;
   let message = "";
   if (query.length >= 2 && !search.searching) {
     if (search.error) message = SEARCH_FAILED;
+    else if (places) message = n ? t("{0} resultat hittades", n) : t("Inga resultat hittades");
     else message = n ? t(n === 1 ? "{0} hållplats hittades" : "{0} hållplatser hittades", n) : t("Inga hållplatser hittades");
   }
   return <p className="sr-only" role="status">{message}</p>;
+};
+
+// Suggestion icons by result type; anything else is a stop
+const PLACE_ICONS = { ADDRESS: [House, "Adress"], POI: [Landmark, "Plats"] };
+const ResultIcon = ({ type }) => {
+  const [Icon, label] = PLACE_ICONS[type] || [MapPin];
+  return <Icon className="w-4 h-4 text-muted-foreground flex-shrink-0" {...(label ? { "aria-label": t(label), role: "img" } : { "aria-hidden": true })} />;
 };
 
 // Trip planner origin / destination field with suggestions
@@ -478,14 +489,14 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
         </button>
       )}
       {open && !stop && search.results.length > 0 && (
-        <div id={`${id}-results`} role="dialog" aria-label={t("Hållplatser")} className="absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg max-h-48 overflow-y-auto">
+        <div id={`${id}-results`} role="dialog" aria-label={t("Förslag")} className="absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg max-h-48 overflow-y-auto">
           {search.results.map((s) => (
             <div key={s.id}>
               <div className="flex items-center">
                 <button type="button" data-result
                   onClick={() => { setStop(s); setQuery(""); }}
                   className="flex-1 min-w-0 text-left min-h-11 px-4 py-3 hover:bg-secondary flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                  <ResultIcon type={s.type} />
                   <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                     <StopName name={s.name} locality={s.locality} className="text-foreground text-sm" />
                     <ModeIcons modes={s.modes} />
@@ -500,9 +511,9 @@ const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQu
       )}
     </div>
     {!stop && !search.searching && query.length >= 2 && search.results.length === 0 && (
-      <p className="text-sm text-muted-foreground" aria-hidden="true">{search.error ? SEARCH_FAILED : t("Inga hållplatser hittades")}</p>
+      <p className="text-sm text-muted-foreground" aria-hidden="true">{search.error ? SEARCH_FAILED : t("Inga resultat hittades")}</p>
     )}
-    <SearchStatus query={stop ? "" : query} search={search} />
+    <SearchStatus query={stop ? "" : query} search={search} places />
   </div>
   );
 };
@@ -718,7 +729,8 @@ const LinePanel = ({ line, onClose }) => {
 };
 
 // Debounced, abortable stop search; stops the user picked before (`recents`, newest first) come first
-const useStopSearch = (query, recents) => {
+// `places`: addresses and points of interest too, after the stops (trip planner only: they have no departure board)
+const useStopSearch = (query, recents, places = false) => {
   const [state, setState] = useState({ query: "", results: [], error: false });
 
   useEffect(() => {
@@ -726,14 +738,14 @@ const useStopSearch = (query, recents) => {
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const r = await get(`${API}/stops/search`, { params: { q: query }, signal: abort.signal });
+        const r = await get(`${API}/stops/search`, { params: { q: query, ...(places && { places: true }) }, signal: abort.signal });
         if (!abort.signal.aborted) setState({ query, results: r.data, error: false });
       } catch (e) {
         if (!abort.signal.aborted) setState({ query, results: [], error: true });
       }
     }, 250);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [query]);
+  }, [query, places]);
 
   const active = query.length >= 2;
   const searching = active && state.query !== query;
@@ -916,8 +928,8 @@ const Home = () => {
     return () => abort.abort();
   }, [searchQuery]);
   const pickLine = (line) => { setSelectedLine(line); setSearchQuery(""); setSearchOpen(false); setActiveTab("departures"); };
-  const fromSearch = useStopSearch(tripFrom ? "" : tripFromQuery, recents);
-  const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents);
+  const fromSearch = useStopSearch(tripFrom ? "" : tripFromQuery, recents, true);
+  const toSearch = useStopSearch(tripTo ? "" : tripToQuery, recents, true);
 
   const { favorites, addFavorite, removeFavorite, isFavorite } = useFavorites();
   // Recent searches fill the favorites list up to 4 stops

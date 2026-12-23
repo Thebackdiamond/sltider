@@ -440,17 +440,20 @@ async def root():
 
 LOCAL_WAIT = 1.5  # seconds
 SEARCH_TTL = 30  # seconds: the same query is not sent to SL's stop-finder again
-_search_cache: dict = {}  # lowercased query -> (timestamp, results)
+_search_cache: dict = {}  # (lowercased query, places) -> (timestamp, results)
+PLACE_TYPES = {"street": "ADDRESS", "singlehouse": "ADDRESS", "crossing": "ADDRESS", "poi": "POI"}
 
 
 @api_router.get("/stops/search")
-async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
-    """Smart stop search — synonym matching + local cache + v2 stop-finder."""
-    ckey = q.strip().lower()
+async def search_stops(q: str = Query(..., min_length=2, max_length=60), places: bool = False):
+    """Smart stop search — synonym matching + local cache + v2 stop-finder.
+    `places`: addresses and points of interest too (for the trip planner), after the stops."""
+    ckey = (q.strip().lower(), places)
     hit = _search_cache.get(ckey)
     if hit and time.time() - hit[0] < SEARCH_TTL:
         return hit[1]
     results_map: dict[str, StopSearchResult] = {}
+    found_places: list[StopSearchResult] = []
 
     # 0) Check synonym/keyword matches first (instant, in-memory)
     synonym_hits = match_synonyms(q)
@@ -499,7 +502,8 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
         try:
             response = await _client.get(
                 f"{SL_JOURNEYPLANNER_V2_BASE}/stop-finder",
-                params={"name_sf": q, "type_sf": "any", "any_obj_filter_sf": 2},
+                # filter bits: 2 stops, 4 streets, 8 addresses, 32 points of interest
+                params={"name_sf": q, "type_sf": "any", "any_obj_filter_sf": 46 if places else 2},
                 timeout=3.0,
             )
             if response.status_code == 200:
@@ -507,6 +511,14 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
                 for loc in data.get("locations", []):
                     global_id = loc.get("id", "")
                     name = loc.get("disassembledName") or loc.get("name", "")
+                    if kind := PLACE_TYPES.get(loc.get("type")):
+                        coords = loc.get("coord") or [None, None]
+                        found_places.append(StopSearchResult(
+                            id=global_id, global_id=global_id, name=name, type=kind,
+                            locality=(loc.get("parent") or {}).get("name"),
+                            lat=coords[0], lon=coords[1], score=loc.get("matchQuality", 0),
+                        ))
+                        continue
                     props = loc.get("properties", {})
                     short_id = props.get("stopId", "")
                     if short_id.startswith("18"):
@@ -549,8 +561,8 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
     except asyncio.TimeoutError:
         logger.info("Stop list still loading, answering from the stop-finder")
 
-    if len(results_map) == 0:
-        # No local results - wait for v2 (up to 3s)
+    if len(results_map) == 0 or places:
+        # No local results, or places wanted (only v2 has them) - wait for v2 (up to 3s)
         try:
             await asyncio.wait_for(asyncio.shield(v2_task), timeout=3.0)
         except asyncio.TimeoutError:
@@ -576,6 +588,8 @@ async def search_stops(q: str = Query(..., min_length=2, max_length=60)):
             results = [r for r in results if r.id not in repl]  # replacement stops are reached through their original
         except Exception as exc:
             logger.warning(f"Stop modes unavailable: {exc}")
+    if places:
+        results += sorted(found_places, key=lambda r: r.score or 0, reverse=True)[:5]
     if local_task.done() and v2_task.done():  # an answer without the stop list or the stop-finder is not worth keeping
         if len(_search_cache) > 500:
             _search_cache.clear()

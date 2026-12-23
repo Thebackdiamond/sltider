@@ -160,10 +160,10 @@ def test_search_does_not_wait_for_a_cold_stop_list(monkeypatch):
     monkeypatch.setattr(server, "_client", FakeClient())
     monkeypatch.setattr(server, "LOCAL_WAIT", 0.05)
     started = time.time()
-    results = asyncio.run(server.search_stops("slussen"))
+    results = asyncio.run(server.search_stops("slussen", places=False))
     assert time.time() - started < 2
     assert [r.id for r in results] == ["9192"]
-    assert "slussen" not in server._search_cache  # a degraded answer is not kept
+    assert ("slussen", False) not in server._search_cache  # a degraded answer is not kept
 
 
 def test_stop_finder_site_id_comes_from_global_id(monkeypatch):
@@ -188,7 +188,7 @@ def test_stop_finder_site_id_comes_from_global_id(monkeypatch):
     monkeypatch.setattr(server, "get_cached_sites", no_sites)
     monkeypatch.setattr(server, "_client", FakeClient())
     monkeypatch.setattr(server, "_search_cache", {})
-    assert [r.id for r in asyncio.run(server.search_stops("tcentralen"))] == ["9001", "100138"]
+    assert [r.id for r in asyncio.run(server.search_stops("tcentralen", places=False))] == ["9001", "100138"]
 
 
 def test_search_is_cached_per_query(monkeypatch):
@@ -205,8 +205,8 @@ def test_search_is_cached_per_query(monkeypatch):
     server._search_cache.clear()
     monkeypatch.setattr(server, "get_cached_sites", sites)
     monkeypatch.setattr(server, "_client", Down())
-    first = asyncio.run(server.search_stops("Odenplan"))
-    assert asyncio.run(server.search_stops(" odenplan ")) is first and len(calls) == 1
+    first = asyncio.run(server.search_stops("Odenplan", places=False))
+    assert asyncio.run(server.search_stops(" odenplan ", places=False)) is first and len(calls) == 1
     server._search_cache.clear()
 
 
@@ -774,3 +774,36 @@ def test_line_disruptions_use_the_asked_language_with_swedish_as_fallback(monkey
     heads = lambda lang: [d["header"] for d in asyncio.run(server.line_deviations(9, lang))]
     assert heads("en") == ["English", "Bara svenska"]
     assert heads("sv") == ["Svenska", "Bara svenska"]
+
+
+def test_search_adds_addresses_and_places_after_stops_only_when_asked(monkeypatch):
+    asked = []
+
+    async def no_sites():
+        return []
+
+    class FakeResponse:
+        status_code = 200
+        def json(self):
+            return {"locations": [
+                {"type": "poi", "id": "poiID:1:Skansen", "name": "Skansen", "parent": {"name": "Stockholm"}, "coord": [59.3, 18.1], "matchQuality": 1000},
+                {"type": "stop", "id": "9091001000001405", "name": "Stockholm, Skansen", "disassembledName": "Skansen",
+                 "properties": {"stopId": "18001405"}, "coord": [59.3, 18.1], "matchQuality": 900},
+                {"type": "singlehouse", "id": "streetID:2:1:Gatan", "name": "Solna, Skansgatan 1", "disassembledName": "Skansgatan 1",
+                 "parent": {"name": "Solna"}, "coord": [59.4, 18.0], "matchQuality": 950}]}
+
+    class FakeClient:
+        async def get(self, url, params=None, **k):
+            asked.append(params["any_obj_filter_sf"])
+            return FakeResponse()
+
+    monkeypatch.setattr(server, "get_cached_sites", no_sites)
+    monkeypatch.setattr(server, "_client", FakeClient())
+    monkeypatch.setattr(server, "_search_cache", {})
+    found = asyncio.run(server.search_stops("skans", places=True))
+    assert [(r.type, r.name, r.locality) for r in found] == [
+        ("STOP", "Skansen", None), ("POI", "Skansen", "Stockholm"), ("ADDRESS", "Skansgatan 1", "Solna")]
+    assert found[1].id == found[1].global_id == "poiID:1:Skansen"
+    assert server.global_stop_id(found[2].global_id) == "streetID:2:1:Gatan"  # the planner gets it unchanged
+    assert [r.id for r in asyncio.run(server.search_stops("skans", places=False))] == ["1405"]
+    assert asked == [46, 2]
