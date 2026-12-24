@@ -454,49 +454,60 @@ const ResultIcon = ({ type }) => {
 };
 
 // Trip planner origin / destination field with suggestions
-const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQuery, search }) => {
+const StopField = ({ id, label, placeholder, testId, stop, setStop, query, setQuery, search, recents }) => {
   const [open, setOpen] = useState(false);
   const [mapId, setMapId] = useState(null);
   const ref = useDismiss(useCallback(() => setOpen(false), []));
+  const inputRef = useRef(null);
+  const showRecents = query.length < 2;
+  const suggestions = showRecents ? recents : search.results;
   return (
   <div className="space-y-2 min-w-0">
     <label htmlFor={id} className="small-label">{label}</label>
-    <div ref={ref} className="relative" onKeyDown={arrowKeys}>
+    <div ref={ref} className="relative" onKeyDown={(e) => {
+      arrowKeys(e);
+      if (e.key === "Escape") { inputRef.current.focus(); setOpen(false); }
+    }}>
       <Input
+        ref={inputRef}
         id={id}
         autoComplete="off"
         role="combobox"
         aria-autocomplete="list"
         aria-haspopup="dialog"
-        aria-expanded={open && !stop && search.results.length > 0}
+        aria-expanded={open && !stop && suggestions.length > 0}
         aria-controls={`${id}-results`}
         value={stop ? `${stop.name}${stop.locality ? ` (${stop.locality})` : ""}` : query}
         onChange={(e) => { setQuery(e.target.value); setStop(null); setOpen(true); }}
         onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
         onKeyDown={(e) => {
           if (e.key === "Escape") setQuery("");
-          if (e.key === "Enter" && !stop && !search.searching && search.results[0]) { setStop(search.results[0]); setQuery(""); }
+          if (e.key === "Enter" && open && !stop && !search.searching && suggestions[0]) { setStop(suggestions[0]); setQuery(""); }
         }}
         placeholder={placeholder}
         className="bg-secondary border-border text-foreground text-base h-12 pr-12"
         data-testid={testId}
       />
       {(stop || query) && (
-        <button type="button" onClick={() => { setStop(null); setQuery(""); }}
+        <button type="button" onClick={() => { setStop(null); setQuery(""); inputRef.current.focus(); setOpen(true); }}
           aria-label={t("Rensa {0}", label.toLowerCase())}
           className="icon-btn absolute right-0.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
           <X className="w-4 h-4" />
         </button>
       )}
-      {open && !stop && search.results.length > 0 && (
+      {open && !stop && suggestions.length > 0 && (
         <div id={`${id}-results`} role="dialog" aria-label={t("Förslag")} className="absolute top-full left-0 right-0 z-10 mt-1 bg-card border border-border rounded-lg max-h-48 overflow-y-auto">
-          {search.results.map((s) => (
+          {showRecents && <p className="px-4 pt-2 text-xs text-muted-foreground">{t("Senaste sökningar")}</p>}
+          {suggestions.map((s) => (
             <div key={s.id}>
               <div className="flex items-center">
                 <button type="button" data-result
                   onClick={() => { setStop(s); setQuery(""); }}
                   className="flex-1 min-w-0 text-left min-h-11 px-4 py-3 hover:bg-secondary flex items-center gap-2">
-                  <ResultIcon type={s.type} />
+                  {showRecents
+                    ? <History className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
+                    : <ResultIcon type={s.type} />}
                   <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
                     <StopName name={s.name} locality={s.locality} className="text-foreground text-sm" />
                     <ModeIcons modes={s.modes} />
@@ -1053,8 +1064,11 @@ const Home = () => {
     setActiveTab("departures");
   };
 
+  // addresses and places stay out: the departures search shows the same list
+  const rememberStop = (stop) => { if (stop && !PLACE_ICONS[stop.type]) addRecent(stop); };
   // Route from the top search: the stop becomes the destination, from the planner's current start
   const routeTo = (stop) => {
+    rememberStop(stop);
     setSearchQuery("");
     setSearchOpen(false);
     setTripTo(stop);
@@ -1063,7 +1077,6 @@ const Home = () => {
   };
   const planIfReady = (from, to) => {
     if (!from || !to || from.id === to.id) return;
-    setActiveTab("planner");
     handlePlanTrip(from, to);
   };
   const routeButton = (stop) => (
@@ -1203,7 +1216,7 @@ const Home = () => {
     <div className="min-h-screen bg-background">
       {/* Main Content */}
       <main className="app-main max-w-screen-xl mx-auto px-[min(1rem,4vw)] py-3 sm:py-8">
-        <section className="relative z-30 mb-4 sm:mb-6">
+        <section className="mb-4 sm:mb-6">
           {/* wraps so the controls stay on screen at large text sizes (WCAG 1.4.4) */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden="true">
@@ -1237,17 +1250,6 @@ const Home = () => {
             </div>
           </div>
           <p className="hidden sm:block mt-3 max-w-2xl text-muted-foreground">{t("Sök efter en station eller hållplats i Stockholms län för att se avgångar, planera resor och hitta hållplatser nära dig.")}</p>
-          {/* Route search: picking both ends plans the trip right away */}
-          <div className="mt-3 sm:mt-5 max-w-3xl grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
-            <StopField
-              id="trip-from" label={t("Från")} placeholder={t("Ange startpunkt...")} testId="trip-planner-from-input"
-              stop={tripFrom} setStop={(s) => { fromPicked.current = true; setTripFrom(s); planIfReady(s, tripTo); }} query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch}
-            />
-            <StopField
-              id="trip-to" label={t("Till")} placeholder={t("Ange slutpunkt...")} testId="trip-planner-to-input"
-              stop={tripTo} setStop={(s) => { setTripTo(s); planIfReady(tripFrom, s); }} query={tripToQuery} setQuery={setTripToQuery} search={toSearch}
-            />
-          </div>
         </section>
 
         <Tabs value={activeTab} onValueChange={openTab} className="w-full">
@@ -1391,7 +1393,10 @@ const Home = () => {
                             data-testid="recent-search-item"
                           >
                             <History className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
-                            <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
+                            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                              <StopName name={stop.name} locality={stop.locality} className="text-foreground text-sm" />
+                              <ModeIcons modes={stop.modes} />
+                            </span>
                           </button>
                           {routeButton(stop)}
                           {starButton(stop)}
@@ -1554,6 +1559,19 @@ const Home = () => {
               {/* Input Form */}
               <div className="tech-card p-[min(1.5rem,5vw)] sm:p-6">
                 <h2 className="font-display text-lg font-bold text-foreground mb-6">{t("Planera din resa")}</h2>
+                {/* picking both ends plans the trip right away */}
+                <div className="relative z-20 mb-6 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
+                  <StopField
+                    id="trip-from" label={t("Från")} placeholder={t("Ange startpunkt...")} testId="trip-planner-from-input"
+                    stop={tripFrom} setStop={(s) => { fromPicked.current = true; rememberStop(s); setTripFrom(s); planIfReady(s, tripTo); }}
+                    query={tripFromQuery} setQuery={setTripFromQuery} search={fromSearch} recents={recents.filter((r) => r.id !== tripTo?.id)}
+                  />
+                  <StopField
+                    id="trip-to" label={t("Till")} placeholder={t("Ange slutpunkt...")} testId="trip-planner-to-input"
+                    stop={tripTo} setStop={(s) => { rememberStop(s); setTripTo(s); planIfReady(tripFrom, s); }}
+                    query={tripToQuery} setQuery={setTripToQuery} search={toSearch} recents={recents.filter((r) => r.id !== tripFrom?.id)}
+                  />
+                </div>
                 {routes.length > 0 && (
                   <section className="mb-6" aria-labelledby="routes-label">
                     <h3 id="routes-label" className="small-label mb-2">{t("Sparade och senaste resor")}</h3>
